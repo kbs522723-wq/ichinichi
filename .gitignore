@@ -39,3 +39,11 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Playwright
+/playwright-report/
+/test-results/
+
+# Local artifacts
+README.html
+debug.log

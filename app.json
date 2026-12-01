@@ -82,7 +82,12 @@
       "@react-native-community/datetimepicker"
     ],
     "experiments": {
-      "typedRoutes": true
+      "typedRoutes": true,
+      "baseUrl": "/ichinichi"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
     },
     "extra": {
       "router": {

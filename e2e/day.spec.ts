@@ -1,0 +1,297 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const clock = new Date('2026-12-04T08:00:00+09:00');
+const date = (page: Page, day: number) => page.getByTestId(`date-2026-12-0${day}`);
+const timeline = (page: Page) => page.getByTestId('timeline');
+const routine = (page: Page) => page.getByTestId('row-routine/curtains');
+const timer = (page: Page) => page.getByTestId('row-routine/getting-ready');
+const bag = (page: Page) => page.getByTestId('row-bag');
+
+async function open(page: Page) {
+  await page.clock.setFixedTime(clock);
+  await page.goto('./', { waitUntil: 'domcontentloaded' });
+}
+
+async function ready(page: Page) {
+  await expect(page.getByTestId('day-screen')).toBeVisible();
+}
+
+async function selectTomorrow(page: Page) {
+  await date(page, 5).click();
+  await expect(page.getByTestId('selected-day')).toHaveText('12月5日（土）');
+  await expect(timeline(page).getByText('パン屋で受け取る')).toBeVisible();
+  await expect(timeline(page).getByText('図書館で本を返す')).toHaveCount(0);
+}
+
+async function completeRoutine(page: Page) {
+  const check = routine(page).getByRole('checkbox', { name: 'カーテンを開けるの完了' });
+  await check.click();
+  await expect(check).toBeChecked();
+  await expect(routine(page).getByTestId('row-title')).toHaveCSS('text-decoration-line', 'line-through');
+}
+
+async function editRoutine(page: Page) {
+  await routine(page).getByRole('button', { name: 'カーテンを開けるを編集' }).click();
+  await page.getByRole('textbox', { name: '題名' }).fill('ブラインドを上げる');
+  await page.getByRole('button', { name: '目安', exact: true }).click();
+  await page.getByRole('textbox', { name: '時刻（HH:MM）' }).fill('06:40');
+  await page.getByRole('textbox', { name: 'メモ' }).fill('窓も開ける');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(routine(page).getByText('ブラインドを上げる')).toBeVisible();
+  await expect(routine(page).getByText('窓も開ける')).toBeVisible();
+  await expect(routine(page).getByText('06:40')).toBeVisible();
+  await expect(routine(page).getByText('ごろ')).toBeVisible();
+  await expect(routine(page).getByText('日だけ変更')).toBeVisible();
+  await selectTomorrow(page);
+  await expect(routine(page).getByText('カーテンを開ける')).toBeVisible();
+  await expect(routine(page).getByText('日だけ変更')).toHaveCount(0);
+  await date(page, 4).click();
+  await expect(routine(page).getByText('ブラインドを上げる')).toBeVisible();
+}
+
+async function startCountdown(page: Page) {
+  await timer(page).getByRole('button', { name: '10分', exact: true }).click();
+  await expect(timer(page).getByTestId('timer-readout')).toHaveText('10:00');
+  await timer(page).getByRole('button', { name: 'スタート', exact: true }).click();
+  await expect(timer(page).getByRole('button', { name: '一時停止' })).toBeVisible();
+  await page.clock.setFixedTime(new Date(clock.getTime() + 30_000));
+  await expect(timer(page).getByTestId('timer-readout')).toHaveText('09:30');
+}
+
+async function checkBag(page: Page) {
+  await expect(bag(page).getByTestId('bag-count')).toHaveText('0/5');
+  await bag(page).getByRole('checkbox', { name: '鍵', exact: true }).click();
+  await expect(bag(page).getByRole('checkbox', { name: '鍵', exact: true })).toBeChecked();
+  await expect(bag(page).getByTestId('bag-count')).toHaveText('1/5');
+}
+
+async function openRecipe(page: Page) {
+  await page.getByRole('button', { name: 'レシピを見る' }).click();
+  await expect(page.getByRole('heading', { name: 'レシピ', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '材料', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '作り方', exact: true })).toBeVisible();
+}
+
+async function closeRecipe(page: Page) {
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'レシピ', exact: true })).toHaveCount(0);
+}
+
+test('a. スケルトンが表示されてから本画面に切り替わる', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('day-skeleton')).toBeVisible();
+  await expect(page.getByTestId('day-screen')).toHaveCount(0);
+  await ready(page);
+  await expect(page.getByTestId('day-skeleton')).toHaveCount(0);
+});
+
+test('b. 日付の切り替えで時系列と予定カードが変わる', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('person-card')).toHaveCount(2);
+  await selectTomorrow(page);
+  await expect(page.getByTestId('person-card')).toHaveCount(1);
+});
+
+test('c. 完了の取り消し線とチェックが再読み込み後も残る', async ({ page }) => {
+  await open(page);
+  await completeRoutine(page);
+  await page.reload();
+  const check = routine(page).getByRole('checkbox', { name: 'カーテンを開けるの完了' });
+  await expect(check).toBeChecked();
+  await expect(routine(page).getByTestId('row-title')).toHaveCSS('text-decoration-line', 'line-through');
+  await check.click();
+  await expect(check).not.toBeChecked();
+});
+
+test('d. 繰り返しの編集がその日だけに反映される', async ({ page }) => {
+  await open(page);
+  await editRoutine(page);
+  await page.reload();
+  await expect(routine(page).getByText('ブラインドを上げる')).toBeVisible();
+});
+
+test('e. 10分を選んで開始するとタイマーが減る', async ({ page }) => {
+  await open(page);
+  await startCountdown(page);
+  await timer(page).getByRole('button', { name: '一時停止' }).click();
+  await expect(timer(page).getByRole('button', { name: '再開' })).toBeVisible();
+  await page.clock.setFixedTime(new Date(clock.getTime() + 90_000));
+  await expect(timer(page).getByTestId('timer-readout')).toHaveText('09:30');
+  await timer(page).getByRole('button', { name: '再開' }).click();
+  await expect(timer(page).getByRole('button', { name: '一時停止' })).toBeVisible();
+});
+
+test('f. 持ち物を1つチェックすると0/5から1/5になる', async ({ page }) => {
+  await open(page);
+  await checkBag(page);
+});
+
+test('g. レシピのシートを開いて閉じる', async ({ page }) => {
+  await open(page);
+  await openRecipe(page);
+  await closeRecipe(page);
+});
+
+test('レシピのシートは下にドラッグして閉じられる', async ({ page }) => {
+  await open(page);
+  await openRecipe(page);
+  const panel = page.getByTestId('sheet-panel');
+  const grab = page.getByTestId('sheet-grab');
+  const offset = () => panel.evaluate(element => new DOMMatrixReadOnly(getComputedStyle(element).transform).m42);
+  await expect.poll(offset).toBe(0);
+  const handle = (await grab.boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 130, { steps: 12 });
+  await expect.poll(offset).toBeGreaterThan(84);
+  await page.mouse.up();
+  await expect(page.getByRole('heading', { name: 'レシピ', exact: true })).toHaveCount(0);
+});
+
+test('h. 動きを減らす設定でも一連の操作ができる', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await expect(page.getByTestId('day-skeleton')).toBeVisible();
+  await ready(page);
+  await selectTomorrow(page);
+  await date(page, 4).click();
+  await completeRoutine(page);
+  await page.reload();
+  await expect(routine(page).getByRole('checkbox')).toBeChecked();
+  await editRoutine(page);
+  await startCountdown(page);
+  await checkBag(page);
+  await openRecipe(page);
+  await closeRecipe(page);
+});
+
+const allowedText = new Set([
+  '1日の流れ', '今日', '日', '月', '火', '水', '木', '金', '土', '‹', '›', '予定', '時系列', '自分', 'むぎ',
+  '予定なし', '1件', '2件', '図書館で本を返す', '青空市へ行く', '陶芸教室', 'パン屋で受け取る',
+  'カーテンを開ける', '出かける支度', 'ハーブに水をやる', 'タオルをたたむ', '編集', '朝', '昼', '夜',
+  'ごろ', '約5分', 'タイマーつき', '外出の前に', '日だけ変更', '朝食', '昼食', '夕食',
+  'りんごのオートミール', 'きのこのおにぎり', 'さばのレモン焼き＋焼きじゃがいも', '豆腐のそぼろ丼',
+  '調理スタート', '持ち物の確認', '絶対に持っていくもの', '0/5', '1/5', '鍵', '定期券', '折りたたみ傘', 'ハンカチ', 'イヤホン',
+  'カウントダウン', 'ストップウォッチ', '10分', '15分', '20分', '30分', 'スタート', '一時停止', '再開', 'やり直し',
+  'レシピを見る', 'レシピ', '閉じる', '調理時間 約25分', '材料', '作り方', 'さば', 'じゃがいも', 'レモン', 'オリーブ油',
+  '2切れ', '2個', '1/2個', '大さじ1', 'じゃがいもを薄く切り、油を引いたフライパンで両面を焼く。',
+  'さばを皮目から焼き、裏返して中まで火を通す。', '皿に盛り、レモンを添える。',
+  'さばのレモン焼き', '焼きじゃがいも', 'さば：2切れ', 'じゃがいも：2個', 'レモン：1/2個', 'オリーブ油：大さじ1',
+  'この日だけ編集', '題名', '時刻の指定', '時刻', '目安', '時間帯', '時刻（HH:MM）', 'メモ', '保存', 'この日だけ休む',
+  '料理名（1行に1品）', '調理時間（分）', '材料（品名：分量）', '作り方（1行に1手順）', '注意書き', '出典',
+  '外出の予定', '14:30 青空市へ行く', '09:30 図書館で本を返す', 'この日は表示しない',
+]);
+const allowedFormats = [
+  /^(?:[1-9]|[12]\d|3[01])$/,
+  /^\d{1,2}月\d{1,2}日（[日月火水木金土]）(?:　(?:朝食|昼食|夕食))?$/,
+  /^–?\d{2}:[0-5]\d(?:の予定の前に)?$/,
+];
+
+async function verifyCopy(page: Page) {
+  const visible = await page.locator('body').evaluate(body => {
+    const isVisible = (element: HTMLElement) => element.getClientRects().length > 0
+      && getComputedStyle(element).visibility === 'visible';
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const values = new Map<HTMLElement, string>();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement;
+      if (parent && isVisible(parent) && !parent.closest('script,style,noscript,textarea')) {
+        values.set(parent, (values.get(parent) ?? '') + node.textContent);
+      }
+    }
+    const fields = [...body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea')]
+      .filter(isVisible).flatMap(field => [field.placeholder, ...field.value.split('\n')]);
+    return [...values.values(), ...fields].map(value => value.trim()).filter(Boolean);
+  });
+  expect(visible.length).toBeGreaterThan(10);
+  expect(visible.filter(value => !allowedText.has(value) && !allowedFormats.some(pattern => pattern.test(value)))).toEqual([]);
+}
+
+test('i. 表示文言は機能ラベルと見本データの許可一覧に収まる', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await ready(page);
+  await verifyCopy(page);
+  await openRecipe(page);
+  await verifyCopy(page);
+  await closeRecipe(page);
+  await routine(page).getByRole('button', { name: 'カーテンを開けるを編集' }).click();
+  await expect(page.getByRole('textbox', { name: '題名' })).toBeVisible();
+  await verifyCopy(page);
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await bag(page).getByRole('button', { name: '持ち物の確認を編集' }).click();
+  await verifyCopy(page);
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '夕食を編集' }).click();
+  await verifyCopy(page);
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await selectTomorrow(page);
+  await verifyCopy(page);
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+  test(`j. ${viewport.width}×${viewport.height}で列やシートがはみ出さない`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page);
+    await ready(page);
+    const card = await page.getByTestId('person-card').first().boundingBox();
+    const rows = await timeline(page).boundingBox();
+    expect(card).not.toBeNull();
+    expect(rows).not.toBeNull();
+    if (viewport.width === 390) expect(rows!.y).toBeGreaterThan(card!.y + card!.height);
+    else expect(rows!.x).toBeGreaterThan(card!.x + card!.width);
+    await verifyNoOverflow(page);
+    await openRecipe(page);
+    await verifyNoOverflow(page);
+  });
+}
+
+test('390px幅でタイマーの切り替えが1行に収まる', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const countdown = timer(page).getByRole('button', { name: 'カウントダウン' });
+  const stopwatch = timer(page).getByRole('button', { name: 'ストップウォッチ' });
+  await expect(countdown).toBeVisible();
+  await expect(stopwatch).toBeVisible();
+  const first = (await countdown.boundingBox())!;
+  const second = (await stopwatch.boundingBox())!;
+  expect(first.y).toBeCloseTo(second.y, 0);
+  expect(first.x + first.width).toBeLessThanOrEqual(second.x);
+  await stopwatch.click();
+  await expect(stopwatch).toHaveAttribute('aria-pressed', 'true');
+  await expect(timer(page).getByTestId('timer-readout')).toHaveText('00:00');
+});
+
+test('今日ボタンは今日の表示中だけ無効になる', async ({ page }) => {
+  await open(page);
+  const today = page.getByRole('button', { name: '今日', exact: true });
+  await expect(today).toBeDisabled();
+  const disabled = (await today.boundingBox())!;
+  await selectTomorrow(page);
+  await expect(today).toBeEnabled();
+  const enabled = (await today.boundingBox())!;
+  expect(enabled).toEqual(disabled);
+  await today.click();
+  await expect(page.getByTestId('selected-day')).toHaveText('12月4日（金）');
+  await expect(today).toBeDisabled();
+});
+
+async function verifyNoOverflow(page: Page) {
+  const outside = await page.locator('body').evaluate(body => {
+    const width = document.documentElement.clientWidth;
+    const elements = [...body.querySelectorAll('*')];
+    return elements.flatMap(element => {
+      const rect = element.getBoundingClientRect();
+      if (!rect.width || getComputedStyle(element).visibility === 'hidden') return [];
+      if (rect.left < -1 || rect.right > width + 1 || element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0) {
+        return [element.getAttribute('data-testid') ?? element.getAttribute('aria-label') ?? element.tagName];
+      }
+      return [];
+    });
+  });
+  expect(outside).toEqual([]);
+}
