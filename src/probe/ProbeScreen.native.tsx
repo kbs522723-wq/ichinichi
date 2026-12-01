@@ -14,13 +14,43 @@ import { backupVerdict, compareSnapshots, dayRange, type EventRow } from '@/prob
 import {
   appendLog,
   clearLog,
+  clearResults,
+  clearSeen,
+  markSeen,
   openProbeDb,
   PROBE_DB_NAME,
+  readExpectations,
   readLog,
+  readResults,
+  readSeen,
   readSnapshot,
+  saveExpectations,
+  saveResult,
   saveSnapshot,
   type LogLine,
+  type ResultRow,
 } from '@/probe/db';
+import {
+  caseLabel,
+  findShapes,
+  FOREGROUND_CASES,
+  judgeArrivals,
+  judgeBackup,
+  judgeCalendars,
+  judgeEnvironment,
+  judgeFixedId,
+  judgeForeground,
+  judgeIdentity,
+  judgeShapes,
+  looksLikeGoogle,
+  POINTS,
+  STATUS_LABEL,
+  type CalendarSourceInfo,
+  type EventLite,
+  type ForegroundAnswer,
+  type Status,
+  type Verdict,
+} from '@/probe/judge';
 
 // 開いている間に通知が来たときの出し方。画面のスイッチで切り替える。
 const foreground = { banner: true, sound: true };
@@ -53,7 +83,11 @@ type EventView = {
   originalStart: string;
 };
 
-type Scheduled = { identifier: string; title: string; when: string };
+type Scheduled = { identifier: string; title: string; when: string; at: number | null };
+
+const TRIAL_KEEP = 'probe-trial-keep';
+const TRIAL_CANCEL = 'probe-trial-cancel';
+const TRIAL_MINUTES = 5;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -69,6 +103,10 @@ function raw(value: string | Date | undefined | null): string {
 function toLocal(value: string | Date): string {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? '(日付として読めない)' : localStamp(d);
+}
+
+function sourcesOf(list: Calendar.ExpoCalendar[]): CalendarSourceInfo[] {
+  return list.map((c) => ({ sourceName: c.source?.name ?? '', sourceType: String(c.source?.type ?? '') }));
 }
 
 function errorText(e: unknown): string {
@@ -94,6 +132,12 @@ export default function ProbeScreen() {
   const [storageText, setStorageText] = useState('');
   const [pickerTime, setPickerTime] = useState(new Date(2026, 0, 1, 7, 30));
 
+  const [results, setResults] = useState<ResultRow[]>([]);
+  const [calendarInfo, setCalendarInfo] = useState<CalendarSourceInfo[] | null>(null);
+  const [round, setRound] = useState<1 | 2 | 3>(1);
+  const [fgAnswers, setFgAnswers] = useState<ForegroundAnswer[]>([]);
+  const [fgWaiting, setFgWaiting] = useState(false);
+
   const say = useCallback(async (line: string) => {
     try {
       await appendLog(line);
@@ -102,6 +146,15 @@ export default function ProbeScreen() {
       setLog((prev) => [...prev, { id: Date.now(), at: new Date().toISOString(), line: `${line}（記録の保存に失敗: ${errorText(e)}）` }]);
     }
   }, []);
+
+  const judge = useCallback(
+    async (point: string, v: Verdict) => {
+      await saveResult(point, v.status, v.detail);
+      setResults(await readResults());
+      await say(`【判定 ${point}：${STATUS_LABEL[v.status]}】${v.detail}`);
+    },
+    [say]
+  );
 
   const run = useCallback(
     async (label: string, task: () => Promise<void>) => {
@@ -121,11 +174,21 @@ export default function ProbeScreen() {
 
   // 起動のたびに1行残す。強制終了・再起動の確認で、いつ開き直したかが分かる。
   useEffect(() => {
-    void say('起動した');
+    void (async () => {
+      await say('起動した');
+      setResults(await readResults());
+      try {
+        await checkTrial();
+      } catch (e) {
+        await say(`【失敗】5点目の判定: ${errorText(e)}`);
+      }
+    })();
     const received = Notifications.addNotificationReceivedListener((n) => {
+      void markSeen(n.request.identifier, 'received');
       void say(`開いている間に通知が届いた: ${n.request.identifier}「${n.request.content.title ?? ''}」`);
     });
     const responded = Notifications.addNotificationResponseReceivedListener((r) => {
+      void markSeen(r.notification.request.identifier, 'tapped');
       void say(`通知をタップして開いた: ${r.notification.request.identifier}`);
     });
     return () => {
@@ -145,6 +208,9 @@ export default function ProbeScreen() {
       }
       const list = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
       setCalendars(list);
+      const info = sourcesOf(list);
+      setCalendarInfo(info);
+      await judge('2', judgeCalendars(info, null));
       const lines = list.map(
         (c) => `　${includeTitles ? c.title : `（名前 ${c.title.length}文字）`}｜元: ${c.source?.name ?? '?'}（${c.source?.type ?? '?'}）｜種類: ${c.type ?? '?'}｜書き込み可: ${c.allowsModifications}`
       );
@@ -231,7 +297,8 @@ export default function ProbeScreen() {
         ...r.added.map((a) => `　${title(a.title)}｜後: ${a.after.join('、')}｜${a.id}`),
       ];
       setCompareText(lines.join('\n'));
-      await say(`4. 控えとの比較\n${lines.join('\n')}`);
+      await say(`4. 控えとの比較（${round}回目）\n${lines.join('\n')}`);
+      await judge(`4-${round}`, judgeIdentity(r));
     });
 
   // ---- 5〜7. 通知 ----
@@ -240,10 +307,12 @@ export default function ProbeScreen() {
     const list = all.map((n) => {
       const trigger = n.trigger as { type?: string; date?: number | string; value?: number } | null;
       const at = trigger?.date ?? trigger?.value;
+      const ms = at != null ? new Date(at).getTime() : NaN;
       return {
         identifier: n.identifier,
         title: n.content.title ?? '',
         when: at != null ? localStamp(new Date(at)) : JSON.stringify(n.trigger),
+        at: Number.isNaN(ms) ? null : ms,
       };
     });
     setScheduled(list);
@@ -317,8 +386,10 @@ export default function ProbeScreen() {
     });
 
   // ---- 8. 保存の場所 ----
-  const checkStorage = () =>
-    run('保存の場所', async () => {
+  const checkStorage = () => run('保存の場所', () => checkStorageInner());
+
+  async function checkStorageInner() {
+    {
       const db = await openProbeDb();
       const version = await db.getFirstAsync<{ v: string }>('SELECT sqlite_version() AS v');
       const count = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM probe_log');
@@ -344,12 +415,20 @@ export default function ProbeScreen() {
       ];
       setStorageText(lines.join('\n'));
       await say(`8. 保存の場所\n${lines.map((l) => `　${l}`).join('\n')}`);
-    });
+      await judge('8', judgeBackup(verdict, path, exists && (count?.n ?? 0) > 0));
+    }
+  }
 
   const shareLog = () =>
     run('記録の書き出し', async () => {
       const all = await readLog();
-      const text = all.map((l) => `[${localStamp(new Date(l.at))}] ${l.line}`).join('\n');
+      const rows = await readResults();
+      const summary = POINTS.map((p) => {
+        const r = rows.find((x) => x.point === p.key);
+        return `${p.key} ${p.title}：${STATUS_LABEL[r?.status ?? 'none']}${r ? `\n　${r.detail.replace(/\n/g, '\n　')}` : ''}`;
+      }).join('\n');
+      const text =
+        `■ まとめ\n${summary}\n\n■ 記録\n` + all.map((l) => `[${localStamp(new Date(l.at))}] ${l.line}`).join('\n');
       await Share.share({ message: text });
     });
 
@@ -358,6 +437,160 @@ export default function ProbeScreen() {
       await clearLog();
       setLog([]);
     });
+
+  // ---- 自動の判定 ----
+  const toLite = (list: EventView[]): EventLite[] =>
+    list.map((e) => ({ id: e.id, allDay: e.allDay, start: new Date(e.startRaw), end: new Date(e.endRaw) }));
+
+  const autoShapes = async () => {
+    const today = dayRange(new Date(), 0);
+    const next = dayRange(new Date(), 1);
+    const a = await readEvents(today.start, today.end);
+    const b = await readEvents(next.start, next.end);
+    await judge('3', judgeShapes(findShapes(toLite(a), toLite(b))));
+  };
+
+  const autoFixedId = async () => {
+    const first = new Date(Date.now() + 5 * 60 * 1000);
+    const second = new Date(Date.now() + 6 * 60 * 1000);
+    const make = (date: Date) =>
+      Notifications.scheduleNotificationAsync({
+        identifier: FIXED_ID,
+        content: { title: '確認用（6点目、すぐ取り消す）', sound: false },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
+      });
+    const ids = [await make(first), await make(second)];
+    const list = await refreshScheduled();
+    await judge('6', judgeFixedId(FIXED_ID, ids, second.getTime(), list));
+    await Notifications.cancelScheduledNotificationAsync(FIXED_ID);
+    await refreshScheduled();
+  };
+
+  const runAuto = () =>
+    run('自動で確かめる', async () => {
+      await say('—— 自動で確かめる ——');
+      await judge('1', judgeEnvironment(Constants.expoConfig?.hostUri));
+      const perm = await Calendar.requestCalendarPermissions();
+      if (perm.granted) {
+        const list = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
+        setCalendars(list);
+        const info = sourcesOf(list);
+        setCalendarInfo(info);
+        // 共有のカレンダーへの答えが済んでいれば、それを引き継ぐ。
+        const prev = results.find((r) => r.point === '2');
+        const answered = prev?.status === 'pass' ? true : prev?.status === 'fail' && info.some(looksLikeGoogle) ? false : null;
+        await judge('2', judgeCalendars(info, answered));
+        await autoShapes();
+        const { start, end } = snapshotRange();
+        const rows = toRows(await readEvents(start, end));
+        await saveSnapshot(rows);
+        setCompareText(`控えた: ${rows.length}行。予定を動かしてから「控えと比べる」を押す`);
+        await say(`4. 識別子を控えた: ${rows.length}行`);
+      } else {
+        await judge('2', { status: 'fail', detail: `カレンダーの許可が出ていない（${perm.status}）` });
+      }
+      const n = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowSound: true, allowBadge: false },
+      });
+      setNotifStatus(`許可: ${n.status}`);
+      if (n.granted) await autoFixedId();
+      else await judge('6', { status: 'fail', detail: `通知の許可が出ていない（${n.status}）` });
+      await checkStorageInner();
+      await say('—— 自動で確かめた。残りは「あなたの番」 ——');
+    });
+
+  const answerShared = (yes: boolean) =>
+    run('共有のカレンダー', async () => {
+      if (!calendarInfo) throw new Error('先に「自動で確かめる」か「カレンダーを読む」を押す');
+      await judge('2', judgeCalendars(calendarInfo, yes));
+    });
+
+  // 5点目：仕掛けておき、終了・再起動の後に開き直したら自動で判定する。
+  async function checkTrial() {
+    const expectations = await readExpectations();
+    if (expectations.length === 0) return;
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    for (const p of presented) await markSeen(p.request.identifier, 'presented');
+    const last = await Notifications.getLastNotificationResponseAsync();
+    if (last) await markSeen(last.notification.request.identifier, 'tapped');
+    const seen = await readSeen();
+    const pending = new Set((await Notifications.getAllScheduledNotificationsAsync()).map((x) => x.identifier));
+    const v = judgeArrivals(expectations, seen, pending, Date.now());
+    await saveResult('5', v.status, v.detail);
+    setResults(await readResults());
+    await say(`【判定 5：${STATUS_LABEL[v.status]}】${v.detail}`);
+  }
+
+  const armTrial = () =>
+    run('通知の試験を仕掛ける', async () => {
+      const perm = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowSound: true, allowBadge: false },
+      });
+      if (!perm.granted) throw new Error(`通知の許可が出ていない（${perm.status}）`);
+      const due = Date.now() + TRIAL_MINUTES * 60 * 1000;
+      const date = new Date(due);
+      await Notifications.cancelScheduledNotificationAsync(TRIAL_KEEP);
+      await Notifications.cancelScheduledNotificationAsync(TRIAL_CANCEL);
+      await clearSeen();
+      const make = (identifier: string, label: string) =>
+        Notifications.scheduleNotificationAsync({
+          identifier,
+          content: { title: `確認用：${label}（${localStamp(date)}）`, body: '通知センターから消さずに置いておく', sound: true },
+          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
+        });
+      await make(TRIAL_KEEP, '届くはず');
+      await make(TRIAL_CANCEL, '届かないはず');
+      await Notifications.cancelScheduledNotificationAsync(TRIAL_CANCEL);
+      await saveExpectations([
+        { identifier: TRIAL_KEEP, shouldArrive: true, dueAt: due },
+        { identifier: TRIAL_CANCEL, shouldArrive: false, dueAt: due },
+      ]);
+      await refreshScheduled();
+      await saveResult('5', 'wait', `${localStamp(date)} に届くはず。アプリを終了して電源を入れ直し、時刻を過ぎてから開く`);
+      setResults(await readResults());
+      await say(`5. 試験を仕掛けた: ${localStamp(date)} に「届くはず」だけが届けば通る`);
+    });
+
+  const recheckTrial = () => run('5点目の判定', () => checkTrial());
+
+  // 7点目：組み合わせごとに通知を出し、見えたこと・聞こえたことを答えてもらう。
+  const fgIndex = fgAnswers.length;
+  const fgCase = FOREGROUND_CASES[fgIndex];
+
+  const fireForeground = () =>
+    run('開いている間の通知', async () => {
+      if (!fgCase) return;
+      foreground.banner = fgCase.banner;
+      foreground.sound = fgCase.sound;
+      setBanner(fgCase.banner);
+      setSound(fgCase.sound);
+      await Notifications.scheduleNotificationAsync({
+        content: { title: `確認用：開いている間（${fgIndex + 1}通り目）`, sound: true },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 8 },
+      });
+      setFgWaiting(true);
+      await say(`7. ${fgIndex + 1}通り目を8秒後に出す（${caseLabel(fgCase)}）`);
+    });
+
+  const answerForeground = (sawBanner: boolean, heardSound: boolean) =>
+    run('開いている間の答え', async () => {
+      if (!fgCase) return;
+      const next = [...fgAnswers, { ...fgCase, sawBanner, heardSound }];
+      setFgAnswers(next);
+      setFgWaiting(false);
+      await judge('7', judgeForeground(next));
+    });
+
+  const resetAll = () =>
+    run('判定を消す', async () => {
+      await clearResults();
+      setResults([]);
+      setFgAnswers([]);
+      setFgWaiting(false);
+      await say('判定をすべて消した');
+    });
+
+  const resultOf = (key: string) => results.find((r) => r.point === key);
 
   const env = [
     `アプリの種類: ${Constants.executionEnvironment}`,
@@ -372,8 +605,35 @@ export default function ProbeScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <Text style={styles.h1}>実機で確かめること</Text>
         <Text style={styles.lead}>
-          上から順に押し、結果は一番下の「記録」に残る。記録は端末の中に保存され、アプリを終了しても消えない。
+          まず「自動で確かめる」を押す。1・3・6・8点目はそれで判定まで終わる。残りは下の各項目の「あなたの番」に従う。判定と記録は端末の中に保存され、アプリを終了しても消えない。
         </Text>
+
+        <View style={styles.section}>
+          <Text style={styles.h2}>まとめ</Text>
+          <View style={styles.inline}>
+            <Btn label="自動で確かめる" onPress={runAuto} disabled={busy} />
+            <Btn label="記録を書き出す" onPress={shareLog} disabled={busy} />
+          </View>
+          {POINTS.map((p) => {
+            const r = resultOf(p.key);
+            const status: Status | 'none' = r?.status ?? 'none';
+            return (
+              <View key={p.key} style={styles.summaryRow}>
+                <Text style={[styles.badge, styles[`badge_${status}`]]}>{STATUS_LABEL[status]}</Text>
+                <Text style={styles.rowText}>
+                  {p.key}　{p.title}
+                  {r ? (
+                    <Text style={styles.small}>
+                      {'\n'}
+                      {r.detail}
+                    </Text>
+                  ) : null}
+                </Text>
+              </View>
+            );
+          })}
+          <Btn label="判定をすべて消す" onPress={resetAll} disabled={busy} />
+        </View>
 
         <Section no="1" title="開発用のアプリが入り、つながる" hint="この画面が出ていれば通っている。下の「開発用サーバー」にパソコンの番地が出ることを見る。">
           <Result text={env} />
@@ -383,6 +643,15 @@ export default function ProbeScreen() {
         <Section no="2" title="Googleの予定と共有カレンダーが一覧に出る" hint="許可の確認には「フルアクセスを許可」を選ぶ。同期済みのGoogleのカレンダーと、家族と共有しているカレンダーが並ぶかを見る。">
           <Btn label="カレンダーを読む" onPress={loadCalendars} disabled={busy} />
           <Result text={calendarStatus} />
+          {calendarInfo && (
+            <>
+              <Text style={styles.turn}>あなたの番：家族と共有しているカレンダーも、下の一覧に並んでいる？</Text>
+              <View style={styles.inline}>
+                <Btn label="並んでいる" onPress={() => answerShared(true)} disabled={busy} />
+                <Btn label="並んでいない" onPress={() => answerShared(false)} disabled={busy} />
+              </View>
+            </>
+          )}
           {calendars.map((c) => (
             <View key={c.id} style={styles.row}>
               <View style={[styles.dot, { backgroundColor: c.color ?? '#999' }]} />
@@ -419,6 +688,20 @@ export default function ProbeScreen() {
         </Section>
 
         <Section no="4" title="時刻を動かしても識別子が変わらない" hint="「控える」→ カレンダーのアプリで予定の時刻を同じ日の中で動かす → 戻って「比べる」。繰り返す予定の1回だけを動かした場合と、Googleの側（パソコンやWeb）で動かして同期を待った場合も、同じ手順で見る。">
+          <Text style={styles.turn}>
+            あなたの番：何回目かを選ぶ →「今の予定を控える」→ 予定を動かす → 戻って「控えと比べる」。比べた時点で判定される。
+          </Text>
+          <View style={styles.inline}>
+            {([1, 2, 3] as const).map((n) => (
+              <Btn
+                key={n}
+                label={`${n}回目${round === n ? '（選択中）' : ''}`}
+                onPress={() => setRound(n)}
+                disabled={busy}
+                quiet={round !== n}
+              />
+            ))}
+          </View>
           <View style={styles.inline}>
             <Btn label="今の予定を控える" onPress={takeSnapshot} disabled={busy} />
             <Btn label="控えと比べる" onPress={compareSnapshot} disabled={busy} />
@@ -427,6 +710,14 @@ export default function ProbeScreen() {
         </Section>
 
         <Section no="5" title="終了・再起動の後も通知が届く。取り消した通知は届かない" hint="予約してから、アプリを上へはじいて終了する。別の回では、予約してから端末の電源を入れ直す。「2つ予約して片方を取り消す」は、押した直後にアプリを終了する。">
+          <Text style={styles.turn}>
+            あなたの番：「試験を仕掛ける」→ アプリを上へはじいて終了 → iPhone の電源を入れ直す → {TRIAL_MINUTES}分たったら、届いた通知を消さずにこのアプリを開く。開いた時点で判定される。
+          </Text>
+          <View style={styles.inline}>
+            <Btn label={`試験を仕掛ける（${TRIAL_MINUTES}分後）`} onPress={armTrial} disabled={busy} />
+            <Btn label="判定し直す" onPress={recheckTrial} disabled={busy} />
+          </View>
+          <Text style={styles.hint}>以下は手で試すためのボタン。</Text>
           <Btn label="通知の許可を求める" onPress={askNotifications} disabled={busy} />
           <Result text={notifStatus} />
           <View style={styles.inline}>
@@ -456,7 +747,27 @@ export default function ProbeScreen() {
           <Btn label="すべて取り消す" onPress={cancelAll} disabled={busy} />
         </Section>
 
-        <Section no="7" title="開いている間に時刻が来たときの出方と音" hint="「10秒後」を押し、アプリを開いたまま待つ。上から帯が出るか、音が鳴るかを見る。スイッチを切り替えて、もう一度見る。消音スイッチの入・切でも見る。">
+        <Section no="7" title="開いている間に時刻が来たときの出方と音" hint="帯と音の設定は、組み合わせごとに自動で切り替わる。">
+          {fgCase ? (
+            <>
+              <Text style={styles.turn}>
+                あなたの番（{fgIndex + 1}／{FOREGROUND_CASES.length}）：消音スイッチを「{fgCase.silentSwitch ? '入（消音）' : '切（音が出る）'}」にして「通知を出す」。アプリを開いたまま8秒待ち、見えた・聞こえたものを答える。
+              </Text>
+              <Text style={styles.small}>{caseLabel(fgCase)}</Text>
+              <Btn label="通知を出す（8秒後）" onPress={fireForeground} disabled={busy || fgWaiting} />
+              {fgWaiting && (
+                <View style={styles.inline}>
+                  <Btn label="帯も音もあった" onPress={() => answerForeground(true, true)} disabled={busy} />
+                  <Btn label="帯だけ" onPress={() => answerForeground(true, false)} disabled={busy} />
+                  <Btn label="音だけ" onPress={() => answerForeground(false, true)} disabled={busy} />
+                  <Btn label="どちらもない" onPress={() => answerForeground(false, false)} disabled={busy} />
+                </View>
+              )}
+            </>
+          ) : (
+            <Result text="全部の組み合わせを記録した。やり直すときは「判定をすべて消す」" />
+          )}
+          <Text style={styles.hint}>以下は手で試すためのスイッチとボタン。</Text>
           <Toggle
             label="開いている間も帯を出す"
             value={banner}
@@ -540,16 +851,21 @@ function Section(props: { no: string; title: string; hint: string; children: Rea
   );
 }
 
-function Btn(props: { label: string; onPress: () => void; disabled?: boolean }) {
+function Btn(props: { label: string; onPress: () => void; disabled?: boolean; quiet?: boolean }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
       disabled={props.disabled}
-      style={({ pressed }) => [styles.btn, pressed && styles.btnPressed, props.disabled && styles.btnDisabled]}
+      style={({ pressed }) => [
+        styles.btn,
+        props.quiet && styles.btnQuiet,
+        pressed && styles.btnPressed,
+        props.disabled && styles.btnDisabled,
+      ]}
     >
-      <Text style={styles.btnText}>{props.label}</Text>
+      <Text style={[styles.btnText, props.quiet && styles.btnTextQuiet]}>{props.label}</Text>
     </Pressable>
   );
 }
@@ -614,4 +930,14 @@ const styles = StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6 },
   small: { fontSize: 12, color: MUTED },
   logLine: { fontSize: 12, lineHeight: 18, color: INK, paddingVertical: 4 },
+  btnQuiet: { backgroundColor: 'transparent', borderWidth: 1, borderColor: GREEN },
+  btnTextQuiet: { color: GREEN },
+  turn: { fontSize: 14, lineHeight: 21, color: INK, fontWeight: '600' },
+  summaryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 4 },
+  badge: { width: 52, textAlign: 'center', fontSize: 12, fontWeight: '700', paddingVertical: 3, borderRadius: 4, overflow: 'hidden' },
+  badge_pass: { color: '#FFFFFF', backgroundColor: GREEN },
+  badge_fail: { color: '#FFFFFF', backgroundColor: '#8A3B2E' },
+  badge_check: { color: INK, backgroundColor: '#E8DFC6' },
+  badge_wait: { color: INK, backgroundColor: '#E4E6E0' },
+  badge_none: { color: MUTED, backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: LINE },
 });
