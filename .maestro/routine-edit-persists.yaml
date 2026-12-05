@@ -21,8 +21,7 @@ onFlowComplete:
     id: routine-note
 - inputText: window
 - takeScreenshot: routine-typed
-- hideKeyboard
-- takeScreenshot: routine-keyboard-hidden
+# メモは複数行なので hideKeyboard では閉じない。シートはキーボードの上に持ち上がるので、そのまま保存を押す。
 - tapOn: 保存
 - extendedWaitUntil:
     visible: Blinds

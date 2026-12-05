@@ -13,9 +13,11 @@ onFlowComplete:
       id: day-screen
     timeout: 60000
 - takeScreenshot: timer-start-screen
-- scrollUntilVisible:
-    element: スタート
-    direction: DOWN
+# scrollUntilVisible だとスタートが見つからない（2026-12-06、構造には出ている）。スワイプで一番下まで送る。
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
 - tapOn: スタート
 - extendedWaitUntil:
     visible: 一時停止
@@ -31,8 +33,10 @@ onFlowComplete:
     visible:
       id: day-screen
     timeout: 60000
-- scrollUntilVisible:
-    element: 再開
-    direction: DOWN
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- assertVisible: 再開
 - assertNotVisible: スタート
 - takeScreenshot: timer-after-relaunch
