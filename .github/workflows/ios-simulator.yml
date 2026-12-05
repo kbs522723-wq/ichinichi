@@ -83,6 +83,17 @@ jobs:
             --test-output-dir "$OUT/screens" \
             --debug-output "$OUT/debug"
 
+      # 調べもの用：タイマーの行まで送った画面の構造を書き出す（要素が見つからないときの手掛かり）。
+      - name: 画面の構造を書き出す
+        if: always() && env.UDID != ''
+        continue-on-error: true
+        run: |
+          OUT="$GITHUB_WORKSPACE/maestro-out"
+          mkdir -p "$OUT"
+          cd "$OUT"
+          maestro --device "$UDID" test "$GITHUB_WORKSPACE/.maestro-debug" --test-output-dir "$OUT/debug-screens"
+          maestro --device "$UDID" hierarchy > "$OUT/hierarchy-timer.json"
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
