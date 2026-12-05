@@ -76,26 +76,28 @@ jobs:
           curl -fsSL "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
+      # ドライバ（XCTest の実行役）が起動しないことがある（2026-12-06 に2回。同じコミットの再実行で通った）。
+      # その時だけシミュレータを起動し直してもう1回流す。テストの失敗はやり直さない。
       - name: Maestro の流れを流す
         run: |
           OUT="$GITHUB_WORKSPACE/maestro-out"
           mkdir -p "$OUT"
           cd "$OUT"
-          maestro --device "$UDID" test "$GITHUB_WORKSPACE/.maestro" \
-            --format junit --output "$OUT/report.xml" \
-            --test-output-dir "$OUT/screens" \
-            --debug-output "$OUT/debug"
-
-      # 調べもの用：タイマーの行まで送った画面の構造を書き出す（要素が見つからないときの手掛かり）。
-      - name: 画面の構造を書き出す
-        if: always() && env.UDID != ''
-        continue-on-error: true
-        run: |
-          OUT="$GITHUB_WORKSPACE/maestro-out"
-          mkdir -p "$OUT"
-          cd "$OUT"
-          maestro --device "$UDID" test "$GITHUB_WORKSPACE/.maestro-debug" --test-output-dir "$OUT/debug-screens"
-          maestro --device "$UDID" hierarchy > "$OUT/hierarchy-timer.json"
+          for attempt in 1 2; do
+            set +e
+            maestro --device "$UDID" test "$GITHUB_WORKSPACE/.maestro" \
+              --format junit --output "$OUT/report.xml" \
+              --test-output-dir "$OUT/screens" \
+              --debug-output "$OUT/debug" 2>&1 | tee "$OUT/maestro-$attempt.txt"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if ! grep -q "iOS driver not ready in time" "$OUT/maestro-$attempt.txt" || [ "$attempt" -eq 2 ]; then exit "$status"; fi
+            echo "::warning::Maestro の iOS ドライバが起動しなかったので、シミュレータを起動し直してやり直す"
+            xcrun simctl shutdown "$UDID" || true
+            xcrun simctl boot "$UDID"
+            xcrun simctl bootstatus "$UDID" -b
+          done
 
       - uses: actions/upload-artifact@v7
         if: always()
