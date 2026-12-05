@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -67,7 +67,8 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   }));
   return (
     <Modal visible transparent animationType="none" onRequestClose={() => dismiss()} statusBarTranslucent>
-      <View style={styles.sheetOverlay}>
+      {/* キーボードが出たらシートを持ち上げる。無いと編集シートの下半分（メモ・保存）が隠れる（2026-12-06 の iOS の画面テストで発見）。 */}
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetOverlay}>
         <GlassScrim style={reduce ? undefined : scrimMotion} />
         <Pressable accessibilityElementsHidden importantForAccessibility="no" accessible={false} tabIndex={-1}
           style={StyleSheet.absoluteFill} onPress={() => dismiss()} />
@@ -88,7 +89,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
             </SafeAreaView>
           </Glass>
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
