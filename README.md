@@ -31,11 +31,12 @@ iPhone の開発ビルドは `npm run start` で接続します。
 Web を単独で確認するときは、静的ファイルを書き出してからサーバーを起動します。
 
 ```bash
-npx expo export --platform web
+npm run export:web
 node e2e/serve.cjs
 ```
 
 ブラウザで `http://127.0.0.1:4173/ichinichi/` を開きます。
+`/ichinichi/` の前置きは書き出しのときだけ付けます（`app.config.js`）。iPhone 版に付けると組み立てが止まります。
 
 ## 試験と公開
 
