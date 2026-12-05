@@ -2,6 +2,8 @@
 # iPhone 版は初回に架空の見本を入れる。カレンダーの予定は読まないので、予定と持ち物の行は出ない。
 appId: com.hotori.ichinichi
 name: 編集と完了が開き直しても残る
+onFlowComplete:
+  - takeScreenshot: routine-end
 ---
 - launchApp:
     clearState: true
@@ -18,7 +20,9 @@ name: 編集と完了が開き直しても残る
 - tapOn:
     id: routine-note
 - inputText: window
+- takeScreenshot: routine-typed
 - hideKeyboard
+- takeScreenshot: routine-keyboard-hidden
 - tapOn: 保存
 - extendedWaitUntil:
     visible: Blinds

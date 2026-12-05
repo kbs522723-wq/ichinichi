@@ -75,15 +75,19 @@ jobs:
 
       - name: Maestro の流れを流す
         run: |
-          mkdir -p maestro-out
-          cd maestro-out
-          maestro --device "$UDID" test ../.maestro \
-            --format junit --output report.xml \
-            --debug-output debug
+          OUT="$GITHUB_WORKSPACE/maestro-out"
+          mkdir -p "$OUT"
+          cd "$OUT"
+          maestro --device "$UDID" test "$GITHUB_WORKSPACE/.maestro" \
+            --format junit --output "$OUT/report.xml" \
+            --test-output-dir "$OUT/screens" \
+            --debug-output "$OUT/debug"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: maestro-ios
-          path: maestro-out
+          path: |
+            maestro-out
+            ~/.maestro/tests
           if-no-files-found: warn

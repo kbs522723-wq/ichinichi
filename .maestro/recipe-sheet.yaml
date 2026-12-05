@@ -1,6 +1,8 @@
 # 夕食のレシピのシートを開いて閉じる。
 appId: com.hotori.ichinichi
 name: レシピのシートを開いて閉じる
+onFlowComplete:
+  - takeScreenshot: recipe-end
 ---
 - launchApp:
     clearState: true

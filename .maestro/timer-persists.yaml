@@ -3,6 +3,8 @@
 # 通知の許可は launchApp の既定（すべて許可）で通る。
 appId: com.hotori.ichinichi
 name: タイマーの状態が開き直しても残る
+onFlowComplete:
+  - takeScreenshot: timer-end
 ---
 - launchApp:
     clearState: true
@@ -10,6 +12,7 @@ name: タイマーの状態が開き直しても残る
     visible:
       id: day-screen
     timeout: 60000
+- takeScreenshot: timer-start-screen
 - scrollUntilVisible:
     element: スタート
     direction: DOWN
