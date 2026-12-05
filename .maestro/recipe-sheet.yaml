@@ -1,0 +1,23 @@
+# 夕食のレシピのシートを開いて閉じる。
+appId: com.hotori.ichinichi
+name: レシピのシートを開いて閉じる
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
+- scrollUntilVisible:
+    element: レシピを見る
+    direction: DOWN
+- tapOn: レシピを見る
+- extendedWaitUntil:
+    visible: 材料
+    timeout: 10000
+- assertVisible: 作り方
+- takeScreenshot: recipe-open
+- tapOn: 閉じる
+- extendedWaitUntil:
+    notVisible: 材料
+    timeout: 10000

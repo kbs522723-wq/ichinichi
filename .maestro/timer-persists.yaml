@@ -1,0 +1,35 @@
+# タイマーを始めて一時停止し、アプリを終了して開き直しても一時停止のまま残る。
+# 見本でタイマーが付くのは「タオルをたたむ」だけ（予定が無いと「出かける支度」は出ない）。
+# 通知の許可は launchApp の既定（すべて許可）で通る。
+appId: com.hotori.ichinichi
+name: タイマーの状態が開き直しても残る
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
+- scrollUntilVisible:
+    element: スタート
+    direction: DOWN
+- tapOn: スタート
+- extendedWaitUntil:
+    visible: 一時停止
+    timeout: 10000
+- tapOn: 一時停止
+- extendedWaitUntil:
+    visible: 再開
+    timeout: 10000
+- takeScreenshot: timer-before-relaunch
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
+- scrollUntilVisible:
+    element: 再開
+    direction: DOWN
+- assertNotVisible: スタート
+- takeScreenshot: timer-after-relaunch

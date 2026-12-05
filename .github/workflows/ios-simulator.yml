@@ -1,0 +1,89 @@
+name: iOS simulator E2E
+
+# iOS のネイティブ版をシミュレータ用に組み立て、Maestro で画面の操作を確かめる。
+# 公開リポジトリの標準ランナーなので課金はない。署名もしない。
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MAESTRO_VERSION: '2.13.0'
+  SIMULATOR_NAME: iPhone 17
+
+jobs:
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      # Expo SDK 58 は Xcode 26.4 以上が要る。macos-26 の既定は 26.6。
+      - run: xcodebuild -version
+      - run: npm ci
+
+      - name: ios/ を作る（prebuild、CocoaPods を含む）
+        run: npx expo prebuild --platform ios --clean
+
+      - name: シミュレータ用に組み立てる（Release、JS を同梱）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/ichinichi.xcworkspace \
+            -scheme ichinichi \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tail -n 200
+
+      - name: シミュレータを起動してアプリを入れる
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, os, sys
+          name = os.environ["SIMULATOR_NAME"]
+          runtimes = json.load(sys.stdin)["devices"]
+          ios = sorted((r for r in runtimes if "iOS" in r), key=lambda r: [int(x) for x in r.rsplit("iOS-", 1)[1].split("-")])
+          for runtime in reversed(ios):
+              for device in runtimes[runtime]:
+                  if device["name"] == name:
+                      print(device["udid"]); sys.exit()
+          sys.exit("simulator not found: " + name)
+          ')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" ios/build/Build/Products/Release-iphonesimulator/ichinichi.app
+
+      - name: Maestro を入れる
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Maestro の流れを流す
+        run: |
+          mkdir -p maestro-out
+          cd maestro-out
+          maestro --device "$UDID" test ../.maestro \
+            --format junit --output report.xml \
+            --debug-output debug
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: maestro-ios
+          path: maestro-out
+          if-no-files-found: warn

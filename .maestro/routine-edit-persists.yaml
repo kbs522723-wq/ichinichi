@@ -1,0 +1,40 @@
+# 繰り返しの項目をその日だけ編集して完了にし、アプリを終了して開き直しても残る。
+# iPhone 版は初回に架空の見本を入れる。カレンダーの予定は読まないので、予定と持ち物の行は出ない。
+appId: com.hotori.ichinichi
+name: 編集と完了が開き直しても残る
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
+- tapOn: カーテンを開けるを編集
+- tapOn:
+    id: routine-title
+- eraseText: 30
+# 日本語の入力はシミュレータのキーボードに左右されるので、英字で入れる。
+- inputText: Blinds
+- tapOn:
+    id: routine-note
+- inputText: window
+- hideKeyboard
+- tapOn: 保存
+- extendedWaitUntil:
+    visible: Blinds
+    timeout: 10000
+- assertVisible: window
+- assertVisible: 日だけ変更
+- tapOn: Blindsの完了
+- takeScreenshot: routine-before-relaunch
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
+- assertVisible: Blinds
+- assertVisible: window
+- assertVisible: 日だけ変更
+- assertNotVisible: カーテンを開ける
+- takeScreenshot: routine-after-relaunch

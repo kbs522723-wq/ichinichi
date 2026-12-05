@@ -93,13 +93,13 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   );
 }
 
-function Field({ label, value, onChange, multiline, numeric }: {
-  label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean;
+function Field({ label, value, onChange, multiline, numeric, testID }: {
+  label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; testID?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} style={[styles.input, multiline && { minHeight: 76 }]}
+      <TextInput testID={testID} accessibilityLabel={label} value={value} onChangeText={onChange} style={[styles.input, multiline && { minHeight: 76 }]}
         multiline={multiline} inputMode={numeric ? 'numeric' : 'text'} />
     </View>
   );
@@ -158,9 +158,9 @@ export function EditRoutine({ row, reduce, save, skip }: {
   const valid = !!title.trim() && !!fields.parsed;
   return (
     <>
-      <Field label="題名" value={title} onChange={setTitle} />
+      <Field label="題名" testID="routine-title" value={title} onChange={setTitle} />
       <TimeFields fields={fields} reduce={reduce} />
-      <Field label="メモ" value={note} onChange={setNote} multiline />
+      <Field label="メモ" testID="routine-note" value={note} onChange={setNote} multiline />
       {error !== '' && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
       <View style={styles.wrap}>
         <Button label="保存" primary reduce={reduce} disabled={!valid || busy} onPress={() => {
