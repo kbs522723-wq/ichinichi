@@ -19,6 +19,9 @@ type Reveal = { reveal: () => void; anchor: (node: HostInstance | null) => (() =
 const RevealContext = createContext<Reveal>({ reveal: () => {}, anchor: () => undefined });
 const revealBelow = 96;
 const anchorGap = 7;
+// キーボードが出ている間は下に余白を足し、見出しの境目まで送れるようにする。
+// 足さないと中身が送れる量（2026-12-06 のシミュレータでは31）で止まり、境目に届かない。
+const keyboardRoom = 200;
 
 export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   title: string; close: () => void; reduce: boolean;
@@ -141,7 +144,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
                 <Text accessibilityRole="header" style={[styles.heading, { flexShrink: 1 }]}>{title}</Text>
                 <Button label="閉じる" reduce={reduce} onPress={() => dismiss()} />
               </View>
-              <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={styles.sheetContent}
+              <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={[styles.sheetContent, keyboardShown && { paddingBottom: keyboardRoom }]}
                 scrollEventThrottle={16} onScroll={event => { scrollY.current = event.nativeEvent.contentOffset.y; }}>
                 <RevealContext.Provider value={revealValue}>{children}</RevealContext.Provider>
               </ScrollView>
