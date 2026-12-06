@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import type { ScrollViewInstance } from 'react-native';
+import type { HostInstance, ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -14,8 +14,11 @@ const sheetSpring = { stiffness: 290, damping: 28, mass: 1, overshootClamping: t
 
 // 入力欄に入ったとき、その欄と直後の行（保存のボタンなど）が見えるまでシートの中を送る。
 // 実機の iPhone 16 Pro ではキーボードが高く、持ち上げたシートの下端で保存が切れて押せなかった（2026-12-06、Mobile Next）。
-const RevealContext = createContext<() => void>(() => {});
+// 送り先は欄の見出しの上端にそろえる。途中で止めると、上の欄の見出しが半分切れて見える。
+type Reveal = { reveal: () => void; anchor: (node: HostInstance | null) => (() => void) | undefined };
+const RevealContext = createContext<Reveal>({ reveal: () => {}, anchor: () => undefined });
 const revealBelow = 96;
+const anchorGap = 7;
 
 export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   title: string; close: () => void; reduce: boolean;
@@ -75,6 +78,13 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   const scroll = useRef<ScrollViewInstance>(null);
   const scrollY = useRef(0);
   const [keyboardShown, setKeyboardShown] = useState(false);
+  const anchors = useRef(new Set<HostInstance>());
+  // 外れた欄は消す（消し忘れると、測っても返事が来ず送りが止まる）。
+  const anchor = useCallback((node: HostInstance | null) => {
+    if (!node) return;
+    anchors.current.add(node);
+    return () => { anchors.current.delete(node); };
+  }, []);
   const reveal = useCallback(() => {
     if (Platform.OS !== 'ios') return;
     // シートの高さが落ち着いてから測る（キーボードの持ち上げと下端の余白の切り替えのあと）。
@@ -85,11 +95,24 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
       view.measureInWindow((_x, viewTop, _w, viewHeight) => {
         input.measureInWindow((_ix, inputTop, _iw, inputHeight) => {
           const overflow = inputTop + inputHeight + revealBelow - (viewTop + viewHeight);
-          if (overflow > 0) view.scrollTo({ y: scrollY.current + overflow, animated: !reduce });
+          if (overflow <= 0) return;
+          const target = scrollY.current + overflow;
+          const inputTopInContent = scrollY.current + inputTop - viewTop;
+          const tops: Promise<number>[] = [...anchors.current].map(node => new Promise(resolve => {
+            node.measureInWindow((_ax, anchorTop) => resolve(scrollY.current + anchorTop - viewTop));
+          }));
+          void Promise.all(tops).then(values => {
+            // 必要な量以上で一番近い見出しの上端。入力中の欄が上に隠れるほど送るなら、必要な量だけ送る。
+            const snapped = values.map(top => top - anchorGap)
+              .filter(top => top >= target && top <= inputTopInContent - anchorGap)
+              .sort((a, b) => a - b)[0];
+            view.scrollTo({ y: snapped ?? target, animated: !reduce });
+          });
         });
       });
     }, 120);
   }, [reduce]);
+  const revealValue = useMemo(() => ({ reveal, anchor }), [reveal, anchor]);
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
     const show = Keyboard.addListener('keyboardDidShow', () => { setKeyboardShown(true); reveal(); });
@@ -117,7 +140,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
               </View>
               <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={styles.sheetContent}
                 scrollEventThrottle={16} onScroll={event => { scrollY.current = event.nativeEvent.contentOffset.y; }}>
-                <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
+                <RevealContext.Provider value={revealValue}>{children}</RevealContext.Provider>
               </ScrollView>
             </SafeAreaView>
           </Glass>
@@ -130,9 +153,9 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
 function Field({ label, value, onChange, multiline, numeric, testID }: {
   label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; testID?: string;
 }) {
-  const reveal = useContext(RevealContext);
+  const { reveal, anchor } = useContext(RevealContext);
   return (
-    <View style={styles.field}>
+    <View ref={anchor} style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput testID={testID} accessibilityLabel={label} value={value} onChangeText={onChange} onFocus={reveal} style={[styles.input, multiline && { minHeight: 76 }]}
         multiline={multiline} inputMode={numeric ? 'numeric' : 'text'} />
@@ -156,8 +179,9 @@ function useTimeFields(initial: Time) {
 }
 
 function TimeFields({ fields, reduce }: { fields: ReturnType<typeof useTimeFields>; reduce: boolean }) {
+  const { anchor } = useContext(RevealContext);
   return (
-    <View style={styles.field}>
+    <View ref={anchor} style={styles.field}>
       <Text style={styles.fieldLabel}>時刻の指定</Text>
       <View style={styles.wrap}>
         {([['exact', '時刻'], ['approx', '目安'], ['band', '時間帯']] as const).map(([mode, label]) => (
