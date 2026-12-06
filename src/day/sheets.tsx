@@ -95,18 +95,19 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
       view.measureInWindow((_x, viewTop, _w, viewHeight) => {
         input.measureInWindow((_ix, inputTop, _iw, inputHeight) => {
           const overflow = inputTop + inputHeight + revealBelow - (viewTop + viewHeight);
-          if (overflow <= 0) return;
-          const target = scrollY.current + overflow;
+          // 足りていても、iOS が入力欄に合わせて途中まで送っていることがあるので、境目へそろえ直す。
+          const target = Math.max(0, scrollY.current + Math.max(0, overflow));
           const inputTopInContent = scrollY.current + inputTop - viewTop;
           const tops: Promise<number>[] = [...anchors.current].map(node => new Promise(resolve => {
             node.measureInWindow((_ax, anchorTop) => resolve(scrollY.current + anchorTop - viewTop));
           }));
           void Promise.all(tops).then(values => {
             // 必要な量以上で一番近い見出しの上端。入力中の欄が上に隠れるほど送るなら、必要な量だけ送る。
-            const snapped = values.map(top => top - anchorGap)
-              .filter(top => top >= target && top <= inputTopInContent - anchorGap)
+            const snapped = [0, ...values.map(top => top - anchorGap)]
+              .filter(top => top >= target - 1 && top <= inputTopInContent - anchorGap)
               .sort((a, b) => a - b)[0];
-            view.scrollTo({ y: snapped ?? target, animated: !reduce });
+            const next = snapped ?? target;
+            if (Math.abs(next - scrollY.current) > 1) view.scrollTo({ y: next, animated: !reduce });
           });
         });
       });
