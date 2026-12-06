@@ -88,7 +88,8 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   const reveal = useCallback(() => {
     if (Platform.OS !== 'ios') return;
     // シートの高さが落ち着いてから測る（キーボードの持ち上げと下端の余白の切り替えのあと）。
-    setTimeout(() => {
+    // iOS は入力欄に入ると自分でも途中まで送る。その後に一度、少し置いてもう一度そろえ直す。
+    for (const delay of [120, 450]) setTimeout(() => {
       const input = TextInput.State.currentlyFocusedInput();
       const view = scroll.current;
       if (!input || !view) return;
@@ -107,12 +108,13 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
               .filter(top => top >= target - 1 && top <= inputTopInContent - anchorGap)
               .sort((a, b) => a - b)[0];
             const next = snapped ?? target;
-            if (Math.abs(next - scrollY.current) > 1) view.scrollTo({ y: next, animated: !reduce });
+            // アニメーションにすると、途中で入力が始まったときに iOS の送りに上書きされる（2026-12-06、シミュレータで y=152 のはずが 87 で止まった）。
+            if (Math.abs(next - scrollY.current) > 1) view.scrollTo({ y: next, animated: false });
           });
         });
       });
-    }, 120);
-  }, [reduce]);
+    }, delay);
+  }, []);
   const revealValue = useMemo(() => ({ reveal, anchor }), [reveal, anchor]);
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
