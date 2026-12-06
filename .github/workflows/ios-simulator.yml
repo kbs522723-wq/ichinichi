@@ -1,6 +1,7 @@
 name: iOS simulator E2E
 
-# iOS のネイティブ版をシミュレータ用に組み立て、Maestro で画面の操作を確かめる。
+# iOS のネイティブ版をシミュレータ用に組み立て、Maestro で画面の操作を確かめる（e2e）。
+# 並んで、実機用の署名なし .ipa も作って残す（device-ipa）。
 # 公開リポジトリの標準ランナーなので課金はない。署名もしない。
 
 on:
@@ -107,3 +108,72 @@ jobs:
             maestro-out
             ~/.maestro/tests
           if-no-files-found: warn
+
+  # 実機用の署名なし .ipa を作って残す。Mobile Next などの実機サービスに渡す用（向こうで再署名する）。
+  # シミュレータ用の .app は実機に入らないので、別に組み立てる。e2e と並んで走る。
+  device-ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: ios/ を作る（prebuild、CocoaPods を含む）
+        run: npx expo prebuild --platform ios --clean
+
+      - name: 実機用に組み立てる（Release、署名なし）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/ichinichi.xcworkspace \
+            -scheme ichinichi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tail -n 200
+
+      - name: .ipa に詰めて中身を確かめる
+        run: |
+          APP=ios/build/Build/Products/Release-iphoneos/ichinichi.app
+          SHA=$(git rev-parse --short HEAD)
+          OUT="$GITHUB_WORKSPACE/ipa-out"
+          mkdir -p "$OUT/Payload"
+          cp -R "$APP" "$OUT/Payload/"
+          (cd "$OUT" && zip -qry "ichinichi-unsigned-$SHA.ipa" Payload && rm -rf Payload)
+          IPA="$OUT/ichinichi-unsigned-$SHA.ipa"
+          echo "IPA_NAME=ichinichi-unsigned-$SHA" >> "$GITHUB_ENV"
+
+          # 実機向け（arm64、iphoneos）で、JS が同梱され、署名が無いことを確かめる。
+          ARCHS=$(lipo -archs "$APP/ichinichi")
+          PLATFORM=$(plutil -extract DTPlatformName raw "$APP/Info.plist")
+          BUNDLE=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          echo "archs=$ARCHS platform=$PLATFORM bundle=$BUNDLE"
+          [ "$ARCHS" = "arm64" ]
+          [ "$PLATFORM" = "iphoneos" ]
+          [ "$BUNDLE" = "com.hotori.ichinichi" ]
+          test -s "$APP/main.jsbundle"
+          if codesign -dv "$APP" 2>/dev/null; then echo "::error::署名が付いている"; exit 1; fi
+          unzip -l "$IPA" | grep -q "Payload/ichinichi.app/ichinichi$"
+          ls -lh "$IPA"
+          {
+            echo "### 実機用 .ipa（署名なし）"
+            echo "- ファイル: ichinichi-unsigned-$SHA.ipa（$(du -h "$IPA" | cut -f1)）"
+            echo "- archs: $ARCHS / platform: $PLATFORM / bundle: $BUNDLE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: ipa-out/*.ipa
+          if-no-files-found: error
+          # .ipa は zip なので重ねて圧縮しない。
+          compression-level: 0
+          retention-days: 14
