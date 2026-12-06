@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
+import { Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import type { ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -10,6 +11,11 @@ import { Button } from './motion';
 import { palette, styles } from './styles';
 
 const sheetSpring = { stiffness: 290, damping: 28, mass: 1, overshootClamping: true };
+
+// 入力欄に入ったとき、その欄と直後の行（保存のボタンなど）が見えるまでシートの中を送る。
+// 実機の iPhone 16 Pro ではキーボードが高く、持ち上げたシートの下端で保存が切れて押せなかった（2026-12-06、Mobile Next）。
+const RevealContext = createContext<() => void>(() => {});
+const revealBelow = 96;
 
 export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   title: string; close: () => void; reduce: boolean;
@@ -65,6 +71,31 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   const scrimMotion = useAnimatedStyle(() => ({
     opacity: Math.max(0, 1 - offset.value / (sheetHeight.value || height)),
   }));
+
+  const scroll = useRef<ScrollViewInstance>(null);
+  const scrollY = useRef(0);
+  const [keyboardShown, setKeyboardShown] = useState(false);
+  const reveal = useCallback(() => {
+    if (Platform.OS !== 'ios') return;
+    // シートの高さが落ち着いてから測る（キーボードの持ち上げと下端の余白の切り替えのあと）。
+    setTimeout(() => {
+      const input = TextInput.State.currentlyFocusedInput();
+      const view = scroll.current;
+      if (!input || !view) return;
+      view.measureInWindow((_x, viewTop, _w, viewHeight) => {
+        input.measureInWindow((_ix, inputTop, _iw, inputHeight) => {
+          const overflow = inputTop + inputHeight + revealBelow - (viewTop + viewHeight);
+          if (overflow > 0) view.scrollTo({ y: scrollY.current + overflow, animated: !reduce });
+        });
+      });
+    }, 120);
+  }, [reduce]);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => { setKeyboardShown(true); reveal(); });
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardShown(false));
+    return () => { show.remove(); hide.remove(); };
+  }, [reveal]);
   return (
     <Modal visible transparent animationType="none" onRequestClose={() => dismiss()} statusBarTranslucent>
       {/* キーボードが出たらシートを持ち上げる。無いと編集シートの下半分（メモ・保存）が隠れる（2026-12-06 の iOS の画面テストで発見）。 */}
@@ -75,7 +106,8 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
         <Animated.View testID="sheet-panel" style={[styles.sheetShell, !reduce && panelMotion]}
           accessibilityRole="none" accessibilityViewIsModal onLayout={event => { sheetHeight.value = event.nativeEvent.layout.height; }}>
           <Glass sheet style={styles.sheet}>
-            <SafeAreaView edges={['bottom']} style={{ flexShrink: 1 }}>
+            {/* キーボードが出ている間は下端の安全域が要らない。その分を入力に回す。 */}
+            <SafeAreaView edges={keyboardShown ? [] : ['bottom']} style={{ flexShrink: 1 }}>
               <View {...drag.panHandlers} testID="sheet-grab" style={styles.sheetGrab}>
                 <View pointerEvents="none" style={styles.sheetHandle} />
               </View>
@@ -83,8 +115,9 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
                 <Text accessibilityRole="header" style={[styles.heading, { flexShrink: 1 }]}>{title}</Text>
                 <Button label="閉じる" reduce={reduce} onPress={() => dismiss()} />
               </View>
-              <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={styles.sheetContent}>
-                {children}
+              <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={styles.sheetContent}
+                scrollEventThrottle={16} onScroll={event => { scrollY.current = event.nativeEvent.contentOffset.y; }}>
+                <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
               </ScrollView>
             </SafeAreaView>
           </Glass>
@@ -97,10 +130,11 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
 function Field({ label, value, onChange, multiline, numeric, testID }: {
   label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; testID?: string;
 }) {
+  const reveal = useContext(RevealContext);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput testID={testID} accessibilityLabel={label} value={value} onChangeText={onChange} style={[styles.input, multiline && { minHeight: 76 }]}
+      <TextInput testID={testID} accessibilityLabel={label} value={value} onChangeText={onChange} onFocus={reveal} style={[styles.input, multiline && { minHeight: 76 }]}
         multiline={multiline} inputMode={numeric ? 'numeric' : 'text'} />
     </View>
   );
