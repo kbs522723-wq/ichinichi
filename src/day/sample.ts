@@ -11,6 +11,23 @@ const recipe: Recipe = {
   minutes: 25,
 };
 
+export function sampleItems(today: string, prefix = ''): Pick<DayData, 'routines' | 'versions' | 'bagItems'> {
+  const templates: DayData['versions'] = [
+    { routineId: 'curtains', startsOn: today, title: 'カーテンを開ける', kind: 'routine', time: { mode: 'exact', minute: 425 } },
+    { routineId: 'getting-ready', startsOn: today, title: '出かける支度', kind: 'routine', time: { mode: 'relative', before: 45 }, timer: 15 },
+    { routineId: 'water', startsOn: today, title: 'ハーブに水をやる', kind: 'chore', time: { mode: 'band', band: '夜' }, duration: 5 },
+    { routineId: 'laundry', startsOn: today, title: 'タオルをたたむ', kind: 'chore', time: { mode: 'band', band: '夜' }, timer: 10 },
+  ];
+  const versions = templates.map(version => ({ ...version, routineId: prefix + version.routineId }));
+  return {
+    routines: versions.map(({ routineId }, order) => ({ id: routineId, order, sample: true })),
+    versions,
+    bagItems: ['鍵', '定期券', '折りたたみ傘', 'ハンカチ', 'イヤホン'].map((title, order) => ({
+      id: `${prefix}sample-${order}`, title, order, sample: true,
+    })),
+  };
+}
+
 export function starterData(today: string): DayData {
   const meals: Meal[] = [
     { day: today, slot: '朝食', time: { mode: 'approx', minute: 450 }, dishes: ['りんごのオートミール'] },
@@ -18,24 +35,14 @@ export function starterData(today: string): DayData {
     { day: today, slot: '夕食', time: { mode: 'exact', minute: 1110 }, dishes: ['さばのレモン焼き', '焼きじゃがいも'], prepMinutes: 25, recipe },
     { day: offsetDay(today, 1), slot: '夕食', time: { mode: 'band', band: '夜' }, dishes: ['豆腐のそぼろ丼'] },
   ];
-  const versions: DayData['versions'] = [
-    { routineId: 'curtains', startsOn: today, title: 'カーテンを開ける', kind: 'routine', time: { mode: 'exact', minute: 425 } },
-    { routineId: 'getting-ready', startsOn: today, title: '出かける支度', kind: 'routine', time: { mode: 'relative', before: 45 }, timer: 15 },
-    { routineId: 'water', startsOn: today, title: 'ハーブに水をやる', kind: 'chore', time: { mode: 'band', band: '夜' }, duration: 5 },
-    { routineId: 'laundry', startsOn: today, title: 'タオルをたたむ', kind: 'chore', time: { mode: 'band', band: '夜' }, timer: 10 },
-  ];
   return {
     people: [
       { id: 'self', name: '自分', self: true, color: '#285b45' },
       { id: 'mugi', name: 'むぎ', self: false, color: '#688375' },
     ],
     assignments: [],
-    routines: versions.map(({ routineId }, order) => ({ id: routineId, order, sample: true })),
-    versions,
+    ...sampleItems(today),
     records: {}, meals: Object.fromEntries(meals.map(meal => [mealKey(meal.day, meal.slot), meal])),
-    bagItems: ['鍵', '定期券', '折りたたみ傘', 'ハンカチ', 'イヤホン'].map((title, order) => ({
-      id: `sample-${order}`, title, order, sample: true,
-    })),
     bags: {}, timer: null,
     dayItems: {}, settings: defaultSettings(),
   };

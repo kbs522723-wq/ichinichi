@@ -1,14 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
-import { Linking, PanResponder, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { PanResponder, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Background } from './atmosphere';
 import { dateLabel, dayKey, formatTime, localDate, minuteOfDay, offsetDay, weekdays } from './dates';
 import { Glass } from './glass';
-import { type Assignment, type CalendarEvent, type DayChange, type DayData, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
+import { type CalendarEvent, type DayChange, type DayData, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
 import { Button, CheckMark, Completion, DaySelection, Enter, Skeleton, Tap, useLessMotion } from './motion';
 import { askForTimerNotifications } from './notifications';
 import { readEvents } from './calendarSource';
+import { SettingsSheet } from './SettingsSheet';
 import { EditMeal, EditRoutine, RecipeContent, Sheet } from './sheets';
 import { palette, styles, wideScreen } from './styles';
 import { TimerControl } from './TimerControl';
@@ -19,7 +20,7 @@ import { useDayData } from './useDayData';
 type RoutineRow = Extract<TimelineRow, { kind: 'routine' }>;
 type BagRow = Extract<TimelineRow, { kind: 'bag' }>;
 type OpenSheet = { kind: 'routine'; row: RoutineRow } | { kind: 'bag'; row: BagRow } |
-  { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'calendar' } |
+  { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'settings' } |
   { kind: 'timer'; start: () => void };
 
 function emptyTimeline() {
@@ -52,7 +53,6 @@ export default function DayScreen() {
   const selectedEvents = schedule[selected];
   const timeline = useMemo(() => data
     ? buildTimeline(selected, data, selectedEvents ?? []) : emptyTimeline(), [data, selected, selectedEvents]);
-  const [calendarModalNotice, setCalendarModalNotice] = useState(false);
   const close = () => setSheet(null);
   function show(next: OpenSheet) {
     setSheetError('');
@@ -166,13 +166,6 @@ export default function DayScreen() {
       ? { ...previous, timer: pause ? pauseOrResume(previous.timer, at) : null } : previous);
   }
 
-  async function setPerson(calendar: { id: string; name: string }, personId?: string) {
-    const assignment: Assignment[] = personId ? [{ calendarId: calendar.id, name: calendar.name, personId }] : [];
-    if (!(await update(previous => ({
-      ...previous, assignments: [...previous.assignments.filter(value => value.calendarId !== calendar.id), ...assignment],
-    })))) setSheetError('変更を保存できませんでした');
-  }
-
   const waiting = !data || !state.ready || (!selectedEvents && !error);
   const loadMessage = loadError && {
     'newer-version': 'このアプリより新しい版で保存されたデータです。データは消していません。アプリを最新にしてから開いてください。',
@@ -200,12 +193,7 @@ export default function DayScreen() {
               <View style={styles.head}>
                 <View style={styles.headerLine}>
                   <Text accessibilityRole="header" style={[styles.title, wide && styles.titleWide]}>1日の流れ</Text>
-                  {calendars?.status !== 'sample' && (
-                    <Button label="カレンダー" reduce={reduce} onPress={() => {
-                      setCalendarModalNotice(false);
-                      show({ kind: 'calendar' });
-                    }} />
-                  )}
+                  <Button label="設定" reduce={reduce} onPress={() => show({ kind: 'settings' })} />
                 </View>
                 <View {...swipe.panHandlers}>
                   <Glass style={styles.dateStrip}>
@@ -437,39 +425,9 @@ export default function DayScreen() {
           <Button reduce={reduce} label="この日は表示しない" disabled={calendarBusy} onPress={() => void skipBag(sheet.row, true)} />
         </Sheet>
       )}
-      {sheet?.kind === 'calendar' && data && (
-        <Sheet title="カレンダーの割り当て" close={close} reduce={reduce}>
-          {calendars?.status !== 'allowed' ? (
-            <>
-              <Button reduce={reduce} label="カレンダーを読む" onPress={() => {
-                void state.refreshCalendars(true).then(value => setCalendarModalNotice(value?.status === 'denied'));
-              }} />
-              <Button reduce={reduce} label="iPhoneの設定を開く" onPress={() => void Linking.openSettings().catch(() => setCalendarModalNotice(true))} />
-              {calendarModalNotice && <Text style={styles.sub}>カレンダーのアクセス許可が必要です</Text>}
-            </>
-          ) : (
-            <>
-              {!calendars.calendars.length && <Text style={styles.sub}>カレンダーがありません</Text>}
-              {calendars.calendars.map(calendar => {
-                const assigned = data.assignments.find(item => item.calendarId === calendar.id)?.personId;
-                return (
-                  <View key={calendar.id} style={styles.field}>
-                    <Text style={styles.bodyText}>{calendar.name}</Text>
-                    <View style={styles.wrap}>
-                      <Button reduce={reduce} label="未割り当て" selected={!assigned} onPress={() => void setPerson(calendar)} />
-                      {data.people.map(person => (
-                        <Button key={person.id} reduce={reduce} label={person.name} selected={assigned === person.id}
-                          onPress={() => void setPerson(calendar, person.id)} />
-                      ))}
-                    </View>
-                  </View>
-                );
-              })}
-              <Text style={styles.sub}>Google カレンダーは iPhone の設定で同期を有効にし、Google 側の同期対象と標準カレンダーの表示を確認してください。</Text>
-            </>
-          )}
-          {sheetError !== '' && <Text accessibilityRole="alert" style={styles.alert}>{sheetError}</Text>}
-        </Sheet>
+      {sheet?.kind === 'settings' && data && (
+        <SettingsSheet data={data} calendars={calendars} refreshCalendars={state.refreshCalendars}
+          update={update} close={close} reduce={reduce} />
       )}
       {sheet?.kind === 'timer' && (
         <Sheet title="動作中のタイマーを切り替えますか？" close={close} reduce={reduce}>

@@ -88,6 +88,10 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
     anchors.current.add(node);
     return () => { anchors.current.delete(node); };
   }, []);
+  useEffect(() => {
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    scrollY.current = 0;
+  }, [title]);
   const reveal = useCallback(() => {
     if (Platform.OS !== 'ios') return;
     // シートの高さが落ち着いてから測る（キーボードの持ち上げと下端の余白の切り替えのあと）。
@@ -156,7 +160,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   );
 }
 
-function Field({ label, value, onChange, multiline, numeric, testID }: {
+export function Field({ label, value, onChange, multiline, numeric, testID }: {
   label: string; value: string; onChange: (text: string) => void; multiline?: boolean; numeric?: boolean; testID?: string;
 }) {
   const { reveal, anchor } = useContext(RevealContext);
@@ -177,24 +181,32 @@ function parseTime(value: string, mode: Time['mode'], band: Band): Time | undefi
   return { mode, minute: Number(match[1]) * 60 + Number(match[2]) };
 }
 
-function useTimeFields(initial: Time) {
+export function useTimeFields(initial: Time) {
   const [mode, setMode] = useState(initial.mode);
   const [value, setValue] = useState(initial.mode === 'band' ? '07:00' : formatTime(initial.minute));
   const [band, setBand] = useState<Band>(initial.mode === 'band' ? initial.band : '朝');
   return { mode, setMode, value, setValue, band, setBand, parsed: parseTime(value, mode, band) };
 }
 
-function TimeFields({ fields, reduce }: { fields: ReturnType<typeof useTimeFields>; reduce: boolean }) {
+export function TimeFields({ fields, reduce, relative }: {
+  fields: ReturnType<typeof useTimeFields>; reduce: boolean;
+  relative?: { selected: boolean; setSelected: (selected: boolean) => void; value: string; onChange: (value: string) => void };
+}) {
   const { anchor } = useContext(RevealContext);
   return (
     <View ref={anchor} style={styles.field}>
       <Text style={styles.fieldLabel}>時刻の指定</Text>
       <View style={styles.wrap}>
         {([['exact', '時刻'], ['approx', '目安'], ['band', '時間帯']] as const).map(([mode, label]) => (
-          <Button key={mode} label={label} selected={fields.mode === mode} reduce={reduce} onPress={() => fields.setMode(mode)} />
+          <Button key={mode} label={label} selected={!relative?.selected && fields.mode === mode} reduce={reduce} onPress={() => {
+            relative?.setSelected(false);
+            fields.setMode(mode);
+          }} />
         ))}
+        {relative && <Button label="予定の前" selected={relative.selected} reduce={reduce} onPress={() => relative.setSelected(true)} />}
       </View>
-      {fields.mode === 'band' ? (
+      {relative?.selected ? <Field label="予定の何分前" value={relative.value} onChange={relative.onChange} numeric />
+        : fields.mode === 'band' ? (
         <View style={styles.wrap}>
           {bands.map(band => <Button key={band} label={band} selected={fields.band === band}
             reduce={reduce} onPress={() => fields.setBand(band)} />)}
