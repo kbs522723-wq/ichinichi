@@ -1,5 +1,5 @@
 import { localDate, offsetDay } from './dates';
-import { type CalendarEvent, type DayData, type Meal, type Recipe, mealKey } from './model';
+import { type CalendarEvent, type DayData, type Meal, type Recipe, defaultSettings, mealKey } from './model';
 
 const recipe: Recipe = {
   ingredients: [['さば', '2切れ'], ['じゃがいも', '2個'], ['レモン', '1/2個'], ['オリーブ油', '大さじ1']],
@@ -37,6 +37,7 @@ export function starterData(today: string): DayData {
       id: `sample-${order}`, title, order, sample: true,
     })),
     bags: {}, timer: null,
+    dayItems: {}, settings: defaultSettings(),
   };
 }
 

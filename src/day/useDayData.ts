@@ -4,17 +4,22 @@ import { listCalendars, readEvents, type CalendarList } from './calendarSource';
 import { offsetDay } from './dates';
 import type { CalendarEvent, DayData } from './model';
 import { installNotificationHandler, syncTimerNotification } from './notifications';
+import { MigrationError } from './sqliteMigrations';
 import { loadData, saveData } from './storage';
 import { reconcileTimer } from './timer';
 
 type Update = (data: DayData) => DayData;
+type LoadError = 'newer-version' | 'migration-failed' | 'read-failed';
 
 export function useDayData(today: string, selected: string, days: string[]) {
   const [saved, setSaved] = useState<DayData | null>(null);
   const [pending, setPending] = useState<Update[]>([]);
   const committed = useRef<DayData | null>(null);
+  const reading = useRef(true);
   const queue = useRef(Promise.resolve());
-  const [error, setError] = useState('');
+  const [error, setOperationError] = useState('');
+  const [calendarError, setCalendarError] = useState('');
+  const [loadError, setLoadError] = useState<LoadError | null>(null);
   const [boot, setBoot] = useState(0);
   const [resume, setResume] = useState(0);
   const [calendars, setCalendars] = useState<CalendarList | null>(null);
@@ -37,15 +42,28 @@ export function useDayData(today: string, selected: string, days: string[]) {
   useEffect(() => {
     let current = true;
     let timeout: ReturnType<typeof setTimeout>;
-    setError('');
+    reading.current = true;
+    setOperationError('');
+    setLoadError(null);
     setReady(false);
-    void loadData(today).then(data => {
+    queue.current = queue.current.then(async () => {
       if (!current) return;
-      committed.current = data;
-      setSaved(data);
-      timeout = setTimeout(() => setReady(true), 650);
-    }).catch(() => {
-      if (current) setError('保存したデータを読み込めませんでした');
+      try {
+        const data = await loadData(today);
+        if (!current) return;
+        committed.current = data;
+        setSaved(data);
+        timeout = setTimeout(() => setReady(true), 650);
+      } catch (error) {
+        committed.current = null;
+        if (!current) return;
+        setSaved(null);
+        setLoadError(error instanceof MigrationError
+          ? error.code === 'newer-version' ? 'newer-version' : 'migration-failed'
+          : 'read-failed');
+      } finally {
+        if (current) reading.current = false;
+      }
     });
     return () => {
       current = false;
@@ -59,7 +77,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       setCalendars(result);
       return result;
     } catch {
-      setError('カレンダーを読み込めませんでした');
+      setCalendarError('カレンダーを読み込めませんでした');
       return null;
     }
   }, []);
@@ -82,7 +100,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       // 選んだ日を個別に読み直した結果は、帯の読み足しで上書きしない。
       setSchedule(previous => ({ ...Object.fromEntries(range.map(day => [day, events])), ...previous }));
     }).catch(() => {
-      if (current) setError('予定を読み込めませんでした');
+      if (current) setCalendarError('予定を読み込めませんでした');
     });
     return () => { current = false; };
   }, [assignmentList, calendarStatus, days, resume, today]);
@@ -93,17 +111,18 @@ export function useDayData(today: string, selected: string, days: string[]) {
     void readEvents([selected], assignmentList, today).then(events => {
       if (current) setSchedule(previous => ({ ...previous, [selected]: events }));
     }).catch(() => {
-      if (current) setError('予定を読み込めませんでした');
+      if (current) setCalendarError('予定を読み込めませんでした');
     });
     return () => { current = false; };
   }, [assignmentList, calendarStatus, resume, selected, today]);
 
   const update = useCallback((change: Update, optimistic = false): Promise<boolean> => {
+    if (reading.current || !committed.current) return Promise.resolve(false);
     if (optimistic) setPending(values => [...values, change]);
     const operation = queue.current.then(async () => {
-      const previous = committed.current;
-      if (!previous) return false;
       try {
+        const previous = committed.current;
+        if (!previous) return false;
         const next = change(previous);
         if (next !== previous) {
           await saveData(today, previous, next);
@@ -112,7 +131,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
         }
         return true;
       } catch {
-        setError('変更を保存できませんでした');
+        setOperationError('変更を保存できませんでした');
         return false;
       } finally {
         if (optimistic) setPending(values => values.filter(value => value !== change));
@@ -153,7 +172,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       try {
         await syncTimerNotification(timer ?? null, timerName);
       } catch {
-        if (current) setError('通知を予約できませんでした');
+        if (current) setOperationError('通知を予約できませんでした');
       }
     });
     return () => { current = false; };
@@ -161,8 +180,14 @@ export function useDayData(today: string, selected: string, days: string[]) {
 
   const data = useMemo(() => saved ? pending.reduce((current, change) => change(current), saved) : null, [pending, saved]);
 
+  const setError = useCallback((message: string) => {
+    setOperationError(message);
+    if (!message) setCalendarError('');
+  }, []);
+
   return {
-    data, ready, schedule, calendars, refreshCalendars, now, timerName, update, error, setError,
+    data, ready, schedule, calendars, refreshCalendars, now, timerName, update,
+    error: error || calendarError, loadError, setError,
     retry: () => setBoot(value => value + 1),
   };
 }

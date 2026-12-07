@@ -31,7 +31,7 @@ export default function DayScreen() {
   const [selection, setSelection] = useState<{ day: string; direction: -1 | 0 | 1 }>({ day: today, direction: 0 });
   const { day: selected, direction } = selection;
   const [week, setWeek] = useState(0);
-  const [sheet, setSheet] = useState<OpenSheet | null>(null);
+  const [openSheet, setSheet] = useState<OpenSheet | null>(null);
   const [sheetError, setSheetError] = useState('');
   const [calendarBusy, setCalendarBusy] = useState(false);
   const startingTimer = useRef(false);
@@ -47,7 +47,8 @@ export default function DayScreen() {
     },
   }), []);
   const state = useDayData(today, selected, days);
-  const { data, schedule, calendars, error, setError, update, timerName, now } = state;
+  const { data, schedule, calendars, error, loadError, setError, update, timerName, now } = state;
+  const sheet = data ? openSheet : null;
   const selectedEvents = schedule[selected];
   const timeline = useMemo(() => data
     ? buildTimeline(selected, data, selectedEvents ?? []) : emptyTimeline(), [data, selected, selectedEvents]);
@@ -173,6 +174,11 @@ export default function DayScreen() {
   }
 
   const waiting = !data || !state.ready || (!selectedEvents && !error);
+  const loadMessage = loadError && {
+    'newer-version': 'このアプリより新しい版で保存されたデータです。データは消していません。アプリを最新にしてから開いてください。',
+    'migration-failed': '保存したデータを新しい形に直せませんでした。データは消していません。',
+    'read-failed': '保存したデータを読み込めませんでした',
+  }[loadError];
   const timeWidth = wide ? 64 : 45;
   return (
     <SafeAreaView style={styles.root}>
@@ -180,11 +186,14 @@ export default function DayScreen() {
       <ScrollView testID="day-scroll" keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, wide && { paddingTop: 36 }]}>
         <View style={styles.frame}>
-          {waiting ? error && !data ? (
+          {waiting ? loadMessage ? (
             <View style={styles.head}>
               <Text accessibilityRole="header" style={styles.title}>1日の流れ</Text>
-              <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>
-              <Button reduce={reduce} label="再読み込み" onPress={state.retry} />
+              <Text accessibilityRole="alert" style={styles.alert}>{loadMessage}</Text>
+              {loadError !== 'newer-version' && <Button reduce={reduce} label="再読み込み" onPress={() => {
+                setSheet(null);
+                state.retry();
+              }} />}
             </View>
           ) : <Skeleton wide={wide} reduce={reduce} width={Math.min(width, 1060)} /> : (
             <Animated.View testID="day-screen" style={styles.frame} entering={reduce ? undefined : FadeIn.duration(240)}>

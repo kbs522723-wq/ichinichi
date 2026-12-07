@@ -29,6 +29,29 @@ export type Meal = {
   note?: string; recipe?: Recipe; prepCompletedAt?: number;
 };
 
+export type DayItem = {
+  id: string; day: string; title: string; kind: RoutineVersion['kind']; time: Time;
+  order: number; duration?: number; timer?: Minutes; note?: string; completedAt?: number;
+};
+
+export type AppSettings = {
+  mealSlots: Record<MealSlot, { enabled: boolean; time: Time }>;
+  bagLeadMinutes: number;
+  onboardingComplete: boolean;
+};
+
+export function defaultSettings(): AppSettings {
+  return {
+    mealSlots: {
+      朝食: { enabled: true, time: { mode: 'exact', minute: 450 } },
+      昼食: { enabled: true, time: { mode: 'exact', minute: 720 } },
+      夕食: { enabled: true, time: { mode: 'exact', minute: 1110 } },
+    },
+    bagLeadMinutes: 10,
+    onboardingComplete: false,
+  };
+}
+
 export type BagItem = { id: string; title: string; order: number; sample: boolean };
 export type BagRecord = {
   day: string; event: { id: string; title: string; minute: number }; fixedTime: Time;
@@ -48,6 +71,7 @@ export type DayData = {
   people: Person[]; assignments: Assignment[]; routines: Routine[]; versions: RoutineVersion[];
   records: Record<string, DayRecord>; meals: Record<string, Meal>; bagItems: BagItem[];
   bags: Record<string, BagRecord>; timer: Timer | null;
+  dayItems: Record<string, DayItem>; settings: AppSettings;
 };
 
 export type TimelineRow = { id: string; title: string; time: Time; order: number; note?: string } & (
