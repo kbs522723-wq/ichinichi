@@ -458,8 +458,9 @@ export default function ProbeScreen() {
         if (tables.some((t) => t.name === 'meals')) {
           const rows = await db.getAllAsync<{ id: string; payload: string }>('SELECT id, payload FROM meals ORDER BY id');
           for (const r of rows) {
-            const p = JSON.parse(r.payload) as { note?: unknown };
-            if (typeof p.note === 'string' && p.note.length > 0) lines.push(`　食事 ${r.id}｜メモ${p.note.length}文字`);
+            const p = JSON.parse(r.payload) as { note?: unknown; prepCompletedAt?: number };
+            const note = typeof p.note === 'string' && p.note.length > 0 ? `メモ${p.note.length}文字` : 'メモなし';
+            lines.push(`　食事 ${r.id}｜${note}｜調理スタートの完了=${p.prepCompletedAt ? 'あり' : 'なし'}`);
           }
         }
         await say(`日の画面の保存\n${lines.join('\n')}`);
