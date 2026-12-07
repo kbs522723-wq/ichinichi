@@ -37,6 +37,7 @@
   },
   "scripts": {
     "start": "expo start --dev-client",
+    "start:probe": "node scripts/start-probe.js",
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "export:web": "node scripts/export-web.js",
