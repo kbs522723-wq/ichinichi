@@ -118,13 +118,21 @@ describe('5点目：終了・再起動の後の通知', () => {
 });
 
 describe('6点目：識別子を指定した予約', () => {
+  const second = { at: 5000, seconds: 360 };
   it('一覧に1件だけ、後の時刻で残っていれば通る', () => {
-    expect(judgeFixedId('f', ['f', 'f'], 5000, [{ identifier: 'f', at: 5000 }]).status).toBe('pass');
+    expect(judgeFixedId('f', ['f', 'f'], second, [{ identifier: 'f', at: 5000 }]).status).toBe('pass');
+  });
+  it('iOS の形（時刻なし、秒数だけ）でも、後の秒数なら通る', () => {
+    expect(judgeFixedId('f', ['f', 'f'], second, [{ identifier: 'f', at: null, seconds: 359.98 }]).status).toBe('pass');
+    expect(judgeFixedId('f', ['f', 'f'], second, [{ identifier: 'f', at: null, seconds: 299.99 }]).status).toBe('fail');
+  });
+  it('時刻も秒数も読めなければ要確認', () => {
+    expect(judgeFixedId('f', ['f', 'f'], second, [{ identifier: 'f', at: null }]).status).toBe('check');
   });
   it('2件残る、前の時刻のまま、返った識別子が違う、はどれも崩れた', () => {
-    expect(judgeFixedId('f', ['f', 'f'], 5000, [{ identifier: 'f', at: 5000 }, { identifier: 'f', at: 1000 }]).status).toBe('fail');
-    expect(judgeFixedId('f', ['f', 'f'], 5000, [{ identifier: 'f', at: 1000 }]).status).toBe('fail');
-    expect(judgeFixedId('f', ['f', 'z'], 5000, [{ identifier: 'f', at: 5000 }]).status).toBe('fail');
+    expect(judgeFixedId('f', ['f', 'f'], second, [{ identifier: 'f', at: 5000 }, { identifier: 'f', at: 1000 }]).status).toBe('fail');
+    expect(judgeFixedId('f', ['f', 'f'], second, [{ identifier: 'f', at: 1000 }]).status).toBe('fail');
+    expect(judgeFixedId('f', ['f', 'z'], second, [{ identifier: 'f', at: 5000 }]).status).toBe('fail');
   });
 });
 

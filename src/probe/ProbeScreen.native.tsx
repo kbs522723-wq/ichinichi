@@ -83,7 +83,7 @@ type EventView = {
   originalStart: string;
 };
 
-type Scheduled = { identifier: string; title: string; when: string; at: number | null };
+type Scheduled = { identifier: string; title: string; when: string; at: number | null; seconds: number | null };
 
 const TRIAL_KEEP = 'probe-trial-keep';
 const TRIAL_CANCEL = 'probe-trial-cancel';
@@ -305,14 +305,22 @@ export default function ProbeScreen() {
   const refreshScheduled = async (): Promise<Scheduled[]> => {
     const all = await Notifications.getAllScheduledNotificationsAsync();
     const list = all.map((n) => {
-      const trigger = n.trigger as { type?: string; date?: number | string; value?: number } | null;
+      const trigger = n.trigger as { type?: string; date?: number | string; value?: number; seconds?: number } | null;
       const at = trigger?.date ?? trigger?.value;
       const ms = at != null ? new Date(at).getTime() : NaN;
+      // iOS は DATE の予約を「何秒後」で登録し、秒数だけを返す（judge.ts の judgeFixedId を参照）
+      const seconds = typeof trigger?.seconds === 'number' ? trigger.seconds : null;
       return {
         identifier: n.identifier,
         title: n.content.title ?? '',
-        when: at != null ? localStamp(new Date(at)) : JSON.stringify(n.trigger),
+        when:
+          at != null
+            ? localStamp(new Date(at))
+            : seconds != null
+              ? `予約したときから ${Math.round(seconds)} 秒後`
+              : JSON.stringify(n.trigger),
         at: Number.isNaN(ms) ? null : ms,
+        seconds,
       };
     });
     setScheduled(list);
@@ -461,7 +469,8 @@ export default function ProbeScreen() {
       });
     const ids = [await make(first), await make(second)];
     const list = await refreshScheduled();
-    await judge('6', judgeFixedId(FIXED_ID, ids, second.getTime(), list));
+    await say(`6. 予約の一覧（置き換えの直後）\n${list.map((s) => `　${s.when}｜${s.identifier}`).join('\n')}`);
+    await judge('6', judgeFixedId(FIXED_ID, ids, { at: second.getTime(), seconds: 6 * 60 }, list));
     await Notifications.cancelScheduledNotificationAsync(FIXED_ID);
     await refreshScheduled();
   };

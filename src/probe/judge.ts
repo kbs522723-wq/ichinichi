@@ -177,19 +177,29 @@ export function judgeArrivals(
 }
 
 // ---- 6 ----
-export type ScheduledLite = { identifier: string; at: number | null };
+// iOS の expo-notifications は DATE の予約を「何秒後」の形（UNTimeIntervalNotificationTrigger）で登録し、
+// 一覧には時刻ではなく予約したときの秒数（seconds）だけを返す（2026-12-07 に実機で判明）。
+// そのため、時刻（at）か秒数（seconds）のどちらかで、後の予約に置き換わったかを見る。
+export type ScheduledLite = { identifier: string; at: number | null; seconds?: number | null };
 
 export function judgeFixedId(
   fixedId: string,
   returnedIds: string[],
-  secondAt: number,
+  second: { at: number; seconds: number },
   scheduled: ScheduledLite[]
 ): Verdict {
   const same = returnedIds.every((id) => id === fixedId);
   const hits = scheduled.filter((s) => s.identifier === fixedId);
-  const later = hits.length === 1 && hits[0].at != null && Math.abs(hits[0].at - secondAt) < 2000;
-  const detail = `返った識別子が指定どおり=${same}／一覧の ${fixedId}=${hits.length}件／後の時刻に置き換わった=${later}`;
+  const only = hits.length === 1 ? hits[0] : null;
+  const known = only != null && (only.at != null || only.seconds != null);
+  const later =
+    only != null &&
+    ((only.at != null && Math.abs(only.at - second.at) < 2000) ||
+      (only.seconds != null && Math.abs(only.seconds - second.seconds) < 2));
+  const how = only?.at != null ? '時刻' : only?.seconds != null ? `秒数 ${Math.round(only.seconds)}` : '不明';
+  const detail = `返った識別子が指定どおり=${same}／一覧の ${fixedId}=${hits.length}件／後の予約に置き換わった=${known ? later : '読めない'}（${how}で比較）`;
   if (same && later) return { status: 'pass', detail };
+  if (same && hits.length === 1 && !known) return { status: 'check', detail: `${detail}。一覧から予約の時刻が読めない` };
   return { status: 'fail', detail: `${detail}。合わせる手順を「全部取り消して入れ直す」にする` };
 }
 
