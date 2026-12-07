@@ -1,4 +1,6 @@
 # 繰り返しの項目をその日だけ編集して完了にし、アプリを終了して開き直しても残る。
+# 続けて時刻を変え、完了を外し、翌日に移って戻り、もう一度開き直しても残る。
+# 2026-12-07 時点で Mac が無く、この流れは一度も回していない（未確認）。
 # iPhone 版は初回に架空の見本を入れる。カレンダーの予定は読まないので、予定と持ち物の行は出ない。
 appId: com.hotori.ichinichi
 name: 編集と完了が開き直しても残る
@@ -40,4 +42,51 @@ onFlowComplete:
 - assertVisible: window
 - assertVisible: 日だけ変更
 - assertNotVisible: カーテンを開ける
+- assertVisible:
+    text: Blindsの完了
+    checked: true
 - takeScreenshot: routine-after-relaunch
+
+# 時刻を変える。iOS の時刻は回して選ぶ部品で操作が不安定なので、指定を「目安」に切り替える。
+# 見本で「ごろ」と出る項目はほかに無いので、変わったことを「ごろ」で確かめる。
+- tapOn: Blindsを編集
+- tapOn: 目安
+- tapOn: 保存
+- extendedWaitUntil:
+    visible: ごろ
+    timeout: 10000
+
+# 完了を外す。
+- tapOn: Blindsの完了
+- assertVisible:
+    text: Blindsの完了
+    checked: false
+
+# 翌日へ移ると、その日だけの変更は出ず、元の題名に戻る。
+- evalScript: ${const d = new Date(Date.now() + 86400000); output.tomorrow = (d.getMonth() + 1) + '月' + d.getDate() + '日（' + ['日', '月', '火', '水', '木', '金', '土'][d.getDay()] + '）'}
+- tapOn: ${output.tomorrow}
+- extendedWaitUntil:
+    visible: カーテンを開ける
+    timeout: 10000
+- assertNotVisible: Blinds
+- assertNotVisible: window
+- takeScreenshot: routine-next-day
+
+# 今日に戻り、開き直しても時刻の変更と完了の取り消しが残る。
+- tapOn: 今日
+- extendedWaitUntil:
+    visible: Blinds
+    timeout: 10000
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
+- assertVisible: Blinds
+- assertVisible: window
+- assertVisible: ごろ
+- assertVisible:
+    text: Blindsの完了
+    checked: false
+- takeScreenshot: routine-after-second-relaunch
