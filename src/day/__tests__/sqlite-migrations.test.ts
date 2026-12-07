@@ -5,6 +5,7 @@ import { starterData } from '../sample';
 import { migrateDatabase, MigrationError } from '../sqliteMigrations';
 import type { SqlExecutor, SqliteStore } from '../sqliteStore';
 import { createDayStorage } from '../storage';
+import { buildTimeline } from '../timeline';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 
@@ -193,6 +194,26 @@ test.each([null, activeTimer])('v1 keeps all bytes and reads the same data with 
   expect(rowWrites(db) - writes).toBe(1);
   expect(data).toStrictEqual({ ...legacy, dayItems: {}, settings: defaultSettings() });
 });
+
+// 2026-12-07 の実機確認の再現：旧版で同じ項目にメモを書いてから完了を付け、新版に上げてもメモが時系列に出る。
+test('a v1 note and completion on the same routine both reach the v2 timeline', async () => {
+  const db = openDatabase();
+  createV1(db);
+  const row = buildTimeline(today, readV1Data(db), []).rows.find(item => item.id === 'routine/curtains');
+  if (row?.kind !== 'routine') throw new Error('Sample routine is missing');
+  const key = `${today}/curtains`;
+  const record = { day: today, routineId: 'curtains', fixedTime: row.time, change: { note: '移行の確認' }, completedAt: 1_800_000_000_000 };
+  db.prepare('INSERT INTO day_records (id, payload) VALUES (?, ?)').run(key, JSON.stringify(record));
+
+  const data = await createDayStorage(async () => nodeStore(db)).loadData(today);
+  expect(data.records[key]).toStrictEqual(record);
+  const migrated = buildTimeline(today, data, []).rows.find(item => item.id === 'routine/curtains');
+  expect(migrated).toMatchObject({ note: '移行の確認', completedAt: 1_800_000_000_000 });
+});
+
+function readV1Data(db: DatabaseSync): DayData {
+  return { ...readV1(db), dayItems: {}, settings: defaultSettings() };
+}
 
 test('a failure inserting settings rolls back tables, rows and version', async () => {
   const db = openDatabase();

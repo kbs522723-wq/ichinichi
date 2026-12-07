@@ -431,6 +431,43 @@ export default function ProbeScreen() {
     }
   }
 
+  // 日の画面の保存（ichinichi.db）の中身を、題名やメモの文を出さずに記録する（2026-12-07、移行の確認用）。
+  const inspectDayDb = () =>
+    run('日の画面の保存を見る', async () => {
+      const db = await SQLite.openDatabaseAsync('ichinichi.db', { useNewConnection: true });
+      try {
+        const version = (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))?.user_version;
+        const journal = (await db.getFirstAsync<{ journal_mode: string }>('PRAGMA journal_mode'))?.journal_mode;
+        const tables = await db.getAllAsync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
+        const counts: string[] = [];
+        for (const t of tables) {
+          const c = await db.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM "${t.name}"`);
+          counts.push(`${t.name}=${c?.n ?? '?'}`);
+        }
+        const lines = [`版=${version}｜journal=${journal}｜${counts.join('、')}`];
+        if (tables.some((t) => t.name === 'day_records')) {
+          const rows = await db.getAllAsync<{ id: string; payload: string }>('SELECT id, payload FROM day_records ORDER BY id');
+          for (const r of rows) {
+            const p = JSON.parse(r.payload) as { change?: Record<string, unknown>; completedAt?: number; skipped?: boolean };
+            const change = p.change ?? {};
+            const note = typeof change.note === 'string' ? `メモ${change.note.length}文字` : 'メモなし';
+            lines.push(`　${r.id}｜変更の項目: ${Object.keys(change).join('・') || 'なし'}｜${note}｜完了=${p.completedAt ? 'あり' : 'なし'}｜休み=${p.skipped ? 'あり' : 'なし'}`);
+          }
+        }
+        // メモを食事の欄に書いた場合も見分けられるよう、メモのある食事だけ文字数を出す。
+        if (tables.some((t) => t.name === 'meals')) {
+          const rows = await db.getAllAsync<{ id: string; payload: string }>('SELECT id, payload FROM meals ORDER BY id');
+          for (const r of rows) {
+            const p = JSON.parse(r.payload) as { note?: unknown };
+            if (typeof p.note === 'string' && p.note.length > 0) lines.push(`　食事 ${r.id}｜メモ${p.note.length}文字`);
+          }
+        }
+        await say(`日の画面の保存\n${lines.join('\n')}`);
+      } finally {
+        await db.closeAsync();
+      }
+    });
+
   const shareLog = () =>
     run('記録の書き出し', async () => {
       const all = await readLog();
@@ -631,6 +668,7 @@ export default function ProbeScreen() {
           <View style={styles.inline}>
             <Btn label="自動で確かめる" onPress={runAuto} disabled={busy} />
             <Btn label="記録を書き出す" onPress={shareLog} disabled={busy} />
+            <Btn label="日の画面の保存を見る" onPress={inspectDayDb} disabled={busy} />
           </View>
           {POINTS.map((p) => {
             const r = resultOf(p.key);
