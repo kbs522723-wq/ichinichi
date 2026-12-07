@@ -89,6 +89,13 @@ export const styles = StyleSheet.create({
     backgroundImage: 'linear-gradient(170deg, rgba(255,255,255,0.62), rgba(255,255,255,0.18) 45%, rgba(255,255,255,0) 75%)',
   },
   check: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  pencil: { flexDirection: 'row', alignItems: 'center', transform: [{ rotate: '-45deg' }] },
+  pencilTip: {
+    width: 0, height: 0, borderTopWidth: 3, borderBottomWidth: 3, borderRightWidth: 4,
+    borderTopColor: 'transparent', borderBottomColor: 'transparent', borderRightColor: palette.accent,
+  },
+  pencilBody: { width: 11, height: 6, backgroundColor: palette.accent },
+  pencilEraser: { width: 4, height: 6, marginLeft: 1, borderTopRightRadius: 2, borderBottomRightRadius: 2, backgroundColor: palette.accent },
   checkbox: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: '#789080', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   checkFill: { ...StyleSheet.absoluteFill, backgroundColor: palette.accent, borderRadius: 12 },
   checkOn: { borderColor: palette.accent },

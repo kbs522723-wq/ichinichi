@@ -1,9 +1,12 @@
 import { offsetDay } from './dates';
-import type { DayData, Person, RoutineVersion } from './model';
+import { type DayData, type DayItem, type Person, type RoutineVersion, mealKey, recordKey } from './model';
 import { sampleItems } from './sample';
+import { dayItemRowId, routineRecord, type DayTimelineRow } from './timeline';
 
 type PersonFields = Pick<Person, 'name' | 'color' | 'self'>;
 type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
+export type DayItemFields = Omit<DayItem, 'id' | 'day' | 'order' | 'completedAt'>;
+export type CompletableRow = Extract<DayTimelineRow, { kind: 'routine' | 'prep' | 'dayItem' }>;
 
 function nextId(prefix: string, rows: { id: string }[]): string {
   const ids = new Set(rows.map(row => row.id));
@@ -37,6 +40,62 @@ export function removePerson(data: DayData, id: string): DayData {
 
 function nextOrder(rows: { order: number }[]): number {
   return rows.reduce((max, row) => Math.max(max, row.order), -1) + 1;
+}
+
+const dayItemSession = Math.random().toString(36).slice(2);
+let dayItemSequence = 0;
+
+export function newDayItemId(): string {
+  return `item-${Date.now().toString(36)}-${dayItemSession}-${++dayItemSequence}`;
+}
+
+export function addDayItem(data: DayData, day: string, id: string, fields: DayItemFields): DayData {
+  if (Object.hasOwn(data.dayItems, id)) return data;
+  const order = nextOrder(Object.values(data.dayItems).filter(item => item.day === day));
+  return { ...data, dayItems: { ...data.dayItems, [id]: { ...fields, id, day, order } } };
+}
+
+function stopRowTimer(timer: DayData['timer'], day: string, rowId: string): DayData['timer'] {
+  return timer?.day === day && timer.rowId === rowId ? null : timer;
+}
+
+export function editDayItem(data: DayData, day: string, id: string, fields: DayItemFields): DayData {
+  const item = data.dayItems[id];
+  if (!item || item.day !== day) return data;
+  const timer = fields.timer === undefined ? stopRowTimer(data.timer, day, dayItemRowId(id)) : data.timer;
+  return { ...data, timer, dayItems: { ...data.dayItems, [id]: {
+    ...fields, id, day, order: item.order, completedAt: item.completedAt,
+  } } };
+}
+
+export function removeDayItem(data: DayData, day: string, id: string): DayData {
+  const item = data.dayItems[id];
+  if (!item || item.day !== day) return data;
+  const dayItems = { ...data.dayItems };
+  delete dayItems[id];
+  return { ...data, dayItems, timer: stopRowTimer(data.timer, day, dayItemRowId(id)) };
+}
+
+export function toggleCompletion(data: DayData, day: string, row: CompletableRow, at: number): DayData {
+  if (row.kind === 'dayItem') {
+    const item = data.dayItems[row.itemId];
+    if (!item || item.day !== day) return data;
+    const completedAt = item.completedAt === undefined ? at : undefined;
+    const timer = completedAt === undefined ? data.timer : stopRowTimer(data.timer, day, row.id);
+    return { ...data, timer, dayItems: { ...data.dayItems, [item.id]: { ...item, completedAt } } };
+  }
+  if (row.kind === 'prep') {
+    const key = mealKey(day, row.meal.slot);
+    const meal = data.meals[key];
+    if (!meal) return data;
+    const prepCompletedAt = meal.prepCompletedAt === undefined ? at : undefined;
+    return { ...data, meals: { ...data.meals, [key]: { ...meal, prepCompletedAt } } };
+  }
+  const key = recordKey(day, row.routineId);
+  const record = routineRecord(data, day, row);
+  const completedAt = record.completedAt === undefined ? at : undefined;
+  const timer = completedAt === undefined ? data.timer : stopRowTimer(data.timer, day, row.id);
+  return { ...data, timer, records: { ...data.records, [key]: { ...record, completedAt } } };
 }
 
 export function latestRoutineVersion(data: DayData, id: string): RoutineVersion | undefined {
@@ -96,6 +155,11 @@ export function moveRoutine(data: DayData, id: string, direction: -1 | 1): DayDa
 export function hasSampleItems(data: DayData): boolean {
   return data.routines.some(item => item.sample && item.endsOn === undefined) ||
     data.bagItems.some(item => item.sample);
+}
+
+export function timelineEntryOptions(data: DayData) {
+  const showRoutineRegistration = !data.routines.some(item => item.endsOn === undefined);
+  return { showRoutineRegistration, showSamples: showRoutineRegistration && !hasSampleItems(data) };
 }
 
 export function insertSamples(data: DayData, today: string): DayData {

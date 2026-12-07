@@ -170,7 +170,7 @@ test('h. 動きを減らす設定でも一連の操作ができる', async ({ pa
 const allowedText = new Set([
   '1日の流れ', '設定', '今日', '日', '月', '火', '水', '木', '金', '土', '‹', '›', '予定', '時系列', '自分', 'むぎ',
   '予定なし', '1件', '2件', '図書館で本を返す', '青空市へ行く', '陶芸教室', 'パン屋で受け取る',
-  'カーテンを開ける', '出かける支度', 'ハーブに水をやる', 'タオルをたたむ', '編集', '朝', '昼', '夜',
+  'カーテンを開ける', '出かける支度', 'ハーブに水をやる', 'タオルをたたむ', '項目を足す', '朝', '昼', '夜',
   'ごろ', '約5分', 'タイマーつき', '外出の前に', '日だけ変更', '朝食', '昼食', '夕食',
   'りんごのオートミール', 'きのこのおにぎり', 'さばのレモン焼き＋焼きじゃがいも', '豆腐のそぼろ丼',
   '調理スタート', '持ち物の確認', '絶対に持っていくもの', '0/5', '1/5', '鍵', '定期券', '折りたたみ傘', 'ハンカチ', 'イヤホン',
@@ -278,6 +278,92 @@ test('今日ボタンは今日の表示中だけ無効になる', async ({ page 
   await today.click();
   await expect(page.getByTestId('selected-day')).toHaveText('12月4日（金）');
   await expect(today).toBeDisabled();
+});
+
+test('食事だけの日でも登録の入口を開き、その日だけの項目を追加・編集・完了・削除できる', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await ready(page);
+  await page.evaluate(() => {
+    const key = 'ichinichi/v1';
+    const data = JSON.parse(localStorage.getItem(key)!);
+    localStorage.setItem(key, JSON.stringify({ ...data, routines: [], versions: [], bagItems: [], meals: {} }));
+  });
+  await page.reload();
+  await date(page, 6).click();
+  await expect(page.getByTestId('selected-day')).toHaveText('12月6日（日）');
+  await expect(timeline(page).getByTestId('row-title')).toHaveText(['朝食', '昼食', '夕食']);
+
+  const add = page.getByRole('button', { name: '項目を足す', exact: true });
+  const registerRoutine = page.getByRole('button', { name: '繰り返しの項目を登録する', exact: true });
+  const samples = page.getByRole('button', { name: '見本を入れる', exact: true });
+  await expect(samples).toBeVisible();
+  await registerRoutine.click();
+  const panel = page.getByTestId('sheet-panel');
+  await expect(panel.getByRole('heading', { name: '繰り返しの項目', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '閉じる', exact: true }).click();
+  await add.click();
+  await expect(panel.getByRole('heading', { name: '項目を足す' })).toBeVisible();
+  await verifyNoOverflow(page);
+  await expect(panel.getByRole('button', { name: '予定の前', exact: true })).toHaveCount(0);
+  await panel.getByRole('textbox', { name: '題名' }).fill('試しの項目');
+  await panel.getByRole('textbox', { name: '時刻（HH:MM）' }).fill('13:05');
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+
+  const row = timeline(page).getByTestId(/^row-day-item\//);
+  await expect(row.getByTestId('row-title')).toHaveText('試しの項目');
+  await expect(row.getByText('13:05', { exact: true })).toBeVisible();
+  await date(page, 5).click();
+  await expect(row).toHaveCount(0);
+  await date(page, 7).click();
+  await expect(row).toHaveCount(0);
+  await date(page, 6).click();
+
+  const pencil = row.getByRole('button', { name: '試しの項目を編集' });
+  await expect(pencil).toBeVisible();
+  const bounds = (await pencil.boundingBox())!;
+  expect(bounds.width).toBeGreaterThanOrEqual(44);
+  expect(bounds.height).toBeGreaterThanOrEqual(44);
+  await pencil.click();
+  await expect(panel.getByRole('heading', { name: '項目の編集' })).toBeVisible();
+  await panel.getByRole('textbox', { name: '題名' }).fill('試しの項目を変更');
+  await panel.getByRole('button', { name: '家事', exact: true }).click();
+  await panel.getByRole('button', { name: '時間帯', exact: true }).click();
+  await panel.getByRole('button', { name: '夜', exact: true }).click();
+  await panel.getByRole('textbox', { name: '所要時間の目安（分）' }).fill('8');
+  await panel.getByRole('button', { name: '20分', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'メモ' }).fill('試しのメモ');
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(row.getByText('夜', { exact: true })).toBeVisible();
+  await expect(row.getByText('約8分', { exact: true })).toBeVisible();
+  await expect(row.getByText('試しのメモ', { exact: true })).toBeVisible();
+  await expect(row.getByText('タイマーつき', { exact: true })).toBeVisible();
+  await expect(row.getByText('日だけ変更', { exact: true })).toHaveCount(0);
+  await expect(row.getByTestId('timer-readout')).toHaveText('20:00');
+  await row.getByRole('button', { name: 'スタート', exact: true }).click();
+  await expect(row.getByRole('button', { name: '一時停止' })).toBeVisible();
+  await page.clock.setFixedTime(new Date(clock.getTime() + 20 * 60_000 + 1000));
+  const announcement = page.getByRole('alert').filter({ hasText: '試しの項目を変更のタイマーが終了しました' });
+  await expect(announcement).toBeVisible();
+  const completion = row.getByRole('checkbox', { name: '試しの項目を変更の完了' });
+  await completion.click();
+  await expect(completion).toBeChecked();
+  await expect(announcement).toHaveCount(0);
+  await page.reload();
+  await date(page, 6).click();
+  await expect(completion).toBeChecked();
+  await completion.click();
+  await expect(completion).not.toBeChecked();
+  await expect(row.getByRole('button', { name: 'スタート', exact: true })).toBeVisible();
+  await row.getByRole('button', { name: '試しの項目を変更を編集' }).click();
+  await panel.getByRole('button', { name: '消す', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(add).toBeVisible();
+  await samples.click();
+  await expect(timeline(page).getByText('カーテンを開ける', { exact: true })).toBeVisible();
+  await expect(registerRoutine).toHaveCount(0);
+  await expect(samples).toHaveCount(0);
 });
 
 async function verifyNoOverflow(page: Page) {

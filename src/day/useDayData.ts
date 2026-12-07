@@ -7,6 +7,7 @@ import { installNotificationHandler, syncTimerNotification } from './notificatio
 import { MigrationError } from './sqliteMigrations';
 import { loadData, saveData } from './storage';
 import { reconcileTimer } from './timer';
+import { getTimerName } from './timeline';
 
 type Update = (data: DayData) => DayData;
 type LoadError = 'newer-version' | 'migration-failed' | 'read-failed';
@@ -155,12 +156,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       ? { ...previous, timer: reconcileTimer(timer, Date.now()) } : previous);
   }, [now, timer, update]);
 
-  const timerTitle = timer && saved?.versions
-    .filter(version => 'routine/' + version.routineId === timer.rowId && version.startsOn <= timer.day)
-    .reduce<{ title: string; startsOn: string } | undefined>((latest, version) =>
-      !latest || latest.startsOn < version.startsOn ? version : latest, undefined);
-  const timerName = timer && saved?.records[`${timer.day}/${timer.rowId.slice('routine/'.length)}`]?.change.title
-    || timerTitle?.title || 'タイマー';
+  const timerName = getTimerName(saved);
 
   const notificationQueue = useRef(Promise.resolve());
   const hasSaved = !!saved;

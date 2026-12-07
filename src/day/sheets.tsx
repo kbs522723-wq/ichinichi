@@ -4,11 +4,13 @@ import type { HostInstance, ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+import type { DayItemFields } from './dayMutations';
 import { dateLabel, formatTime } from './dates';
 import { Glass, GlassScrim } from './glass';
-import type { Band, DayChange, Meal, Time, TimelineRow } from './model';
+import type { Band, DayChange, DayItem, Meal, Minutes, Time, TimelineRow } from './model';
 import { Button } from './motion';
 import { palette, styles } from './styles';
+import { TimePicker } from './TimePicker';
 
 const sheetSpring = { stiffness: 290, damping: 28, mass: 1, overshootClamping: true };
 
@@ -193,6 +195,8 @@ export function TimeFields({ fields, reduce, relative }: {
   relative?: { selected: boolean; setSelected: (selected: boolean) => void; value: string; onChange: (value: string) => void };
 }) {
   const { anchor } = useContext(RevealContext);
+  const time = fields.parsed;
+  const minute = time && time.mode !== 'band' ? time.minute : 420;
   return (
     <View ref={anchor} style={styles.field}>
       <Text style={styles.fieldLabel}>時刻の指定</Text>
@@ -211,7 +215,11 @@ export function TimeFields({ fields, reduce, relative }: {
           {bands.map(band => <Button key={band} label={band} selected={fields.band === band}
             reduce={reduce} onPress={() => fields.setBand(band)} />)}
         </View>
-      ) : <Field label="時刻（HH:MM）" value={fields.value} onChange={fields.setValue} />}
+      ) : (
+        <TimePicker minute={minute} onChange={next => fields.setValue(formatTime(next))}>
+          <Field label="時刻（HH:MM）" value={fields.value} onChange={fields.setValue} />
+        </TimePicker>
+      )}
     </View>
   );
 }
@@ -249,6 +257,70 @@ export function EditRoutine({ row, reduce, save, skip }: {
           void submit(() => save(change));
         }} />
         <Button label="この日だけ休む" reduce={reduce} disabled={busy} onPress={() => void submit(skip)} />
+      </View>
+    </>
+  );
+}
+
+const timerLengths: Minutes[] = [10, 15, 20, 30];
+
+export function EditDayItem({ item, reduce, save, remove }: {
+  item?: DayItem; reduce: boolean; save: (fields: DayItemFields) => Promise<boolean>; remove: (id: string) => Promise<boolean>;
+}) {
+  const [title, setTitle] = useState(item?.title ?? '');
+  const [kind, setKind] = useState<DayItem['kind']>(item?.kind ?? 'routine');
+  const [duration, setDuration] = useState(item?.duration?.toString() ?? '');
+  const [timer, setTimer] = useState(item?.timer);
+  const [note, setNote] = useState(item?.note ?? '');
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const fields = useTimeFields(item?.time ?? { mode: 'exact', minute: 420 });
+  const minutes = duration.trim() ? Number(duration) : undefined;
+  const validDuration = minutes === undefined || (/^\d+$/.test(duration.trim()) && Number.isSafeInteger(minutes) && minutes > 0);
+
+  async function submit(action: () => Promise<boolean>) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError(false);
+    if (!(await action())) {
+      submitting.current = false;
+      setBusy(false);
+      setError(true);
+    }
+  }
+
+  return (
+    <>
+      <Field label="題名" value={title} onChange={setTitle} />
+      <View style={styles.field}>
+        <Text style={styles.fieldLabel}>種類</Text>
+        <View style={styles.wrap}>
+          <Button label="日課" selected={kind === 'routine'} reduce={reduce} onPress={() => setKind('routine')} />
+          <Button label="家事" selected={kind === 'chore'} reduce={reduce} onPress={() => setKind('chore')} />
+        </View>
+      </View>
+      <TimeFields fields={fields} reduce={reduce} />
+      <Field label="所要時間の目安（分）" value={duration} onChange={setDuration} numeric />
+      <View style={styles.field}>
+        <Text style={styles.fieldLabel}>タイマー</Text>
+        <View style={styles.wrap}>
+          <Button label="なし" selected={timer === undefined} reduce={reduce} onPress={() => setTimer(undefined)} />
+          {timerLengths.map(value => (
+            <Button key={value} label={`${value}分`} selected={timer === value} reduce={reduce} onPress={() => setTimer(value)} />
+          ))}
+        </View>
+      </View>
+      <Field label="メモ" value={note} onChange={setNote} multiline />
+      {error && <Text accessibilityRole="alert" style={styles.alert}>変更を保存できませんでした</Text>}
+      <View style={styles.wrap}>
+        <Button label="保存" primary reduce={reduce} disabled={busy || !title.trim() || !fields.parsed || !validDuration} onPress={() => {
+          const time = fields.parsed;
+          if (!title.trim() || !time || !validDuration) return;
+          void submit(() => save({ title: title.trim(), kind, time, duration: minutes, timer, note: note || undefined }));
+        }} />
+        {item && <Button label="消す" reduce={reduce} disabled={busy} onPress={() => void submit(() => remove(item.id))} />}
       </View>
     </>
   );

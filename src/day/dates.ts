@@ -16,6 +16,33 @@ export function offsetDay(key: string, offset: number): string {
   return dayKey(date);
 }
 
+export function dateStripRange(today: string) {
+  const date = localDate(today);
+  const month = date.getMonth();
+  function inYear(year: number) {
+    const last = new Date(year, month + 1, 0).getDate();
+    return dayKey(new Date(year, month, Math.min(date.getDate(), last)));
+  }
+  return { first: inYear(date.getFullYear() - 1), last: inYear(date.getFullYear() + 1) };
+}
+
+export function isInDateStrip(day: string, range: ReturnType<typeof dateStripRange>): boolean {
+  return day >= range.first && day <= range.last;
+}
+
+export function dateStripPage(today: string, week: number, range: ReturnType<typeof dateStripRange>) {
+  const slots = Array.from({ length: 7 }, (_, index) => {
+    const day = offsetDay(today, week * 7 + index);
+    return isInDateStrip(day, range) ? day : null;
+  });
+  return {
+    slots,
+    days: slots.filter(day => day !== null),
+    canGoBack: offsetDay(today, week * 7) > range.first,
+    canGoForward: offsetDay(today, week * 7 + 6) < range.last,
+  };
+}
+
 export const minuteOfDay = (date: Date) => date.getHours() * 60 + date.getMinutes();
 export const formatTime = (minute: number) => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
 

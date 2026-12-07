@@ -22,11 +22,12 @@ type Page = { kind: 'menu' | Section } | { kind: 'person' | 'routine'; id?: stri
 type Save = (change: (data: DayData, today: string) => DayData, onSaved?: () => void) => Promise<void>;
 type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
 
-export function SettingsSheet({ data, calendars, refreshCalendars, update, close, reduce }: {
+export function SettingsSheet({ data, calendars, refreshCalendars, update, close, reduce, initialSection }: {
   data: DayData; calendars: CalendarList | null; refreshCalendars: (request: boolean) => Promise<CalendarList | null>;
   update: (change: (previous: DayData) => DayData) => Promise<boolean>; close: () => void; reduce: boolean;
+  initialSection?: Section;
 }) {
-  const [page, setPage] = useState<Page>({ kind: 'menu' });
+  const [page, setPage] = useState<Page>({ kind: initialSection ?? 'menu' });
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState('');

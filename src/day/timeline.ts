@@ -1,7 +1,35 @@
 import { dayKey, localDate, minuteOfDay, offsetDay } from './dates';
-import { type BagRecord, type CalendarEvent, type DayData, type DayRecord, type Meal, type MealSlot, type Time, type TimelineRow, hasChange, mealKey, recordKey } from './model';
+import { type BagRecord, type CalendarEvent, type DayData, type DayItem, type DayRecord, type Meal, type MealSlot, type Time, type TimelineRow, hasChange, mealKey, recordKey } from './model';
 
 export const exact = (minute: number): Time => ({ mode: 'exact', minute: Math.max(0, minute) });
+const dayItemRowPrefix = 'day-item/';
+const routineRowPrefix = 'routine/';
+export const dayItemRowId = (id: string) => dayItemRowPrefix + id;
+type DayItemRow = Omit<DayItem, 'day' | 'kind'> & {
+  kind: 'dayItem'; itemId: string; chore: boolean;
+};
+export type DayTimelineRow = TimelineRow | DayItemRow;
+
+function routineVersionOnDay(versions: DayData['versions'], id: string, day: string) {
+  return versions.reduce<(typeof versions)[number] | undefined>((latest, candidate) =>
+    candidate.routineId === id && candidate.startsOn <= day && (!latest || latest.startsOn < candidate.startsOn)
+      ? candidate : latest, undefined);
+}
+
+export function getTimerName(data: DayData | null): string {
+  const fallback = 'タイマー';
+  if (!data?.timer) return fallback;
+  const { day, rowId } = data.timer;
+  if (rowId.startsWith(dayItemRowPrefix)) {
+    const item = data.dayItems[rowId.slice(dayItemRowPrefix.length)];
+    return item?.day === day ? item.title || fallback : fallback;
+  }
+  if (!rowId.startsWith(routineRowPrefix)) return fallback;
+  const id = rowId.slice(routineRowPrefix.length);
+  const title = data.records[recordKey(day, id)]?.change.title;
+  return title || routineVersionOnDay(data.versions, id, day)?.title || fallback;
+}
+
 const eventMinute = (event: CalendarEvent) => minuteOfDay(new Date(event.start));
 const bagLeadMinutes = 10;
 const mealSlots: MealSlot[] = ['朝食', '昼食', '夕食'];
@@ -13,7 +41,7 @@ export function eventsOnDay(day: string, events: CalendarEvent[]) {
     .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start - b.start);
 }
 
-const rank = { event: 0, bag: 1, prep: 2, meal: 3, routine: 4 };
+const rank = { event: 0, bag: 1, prep: 2, meal: 3, routine: 4, dayItem: 5 };
 function sortMinute(time: Time): number {
   if (time.mode !== 'band') return time.minute;
   return { 朝: 719.5, 昼: 1019.5, 夜: 1439.5 }[time.band];
@@ -26,14 +54,12 @@ export function buildTimeline(day: string, data: DayData, events: CalendarEvent[
   const candidates = timed.filter(event => event.personId === self);
   const first = candidates[0];
   const firstMinute = first && eventMinute(first);
-  const rows: TimelineRow[] = timed.map((event, order) => ({
+  const rows: DayTimelineRow[] = timed.map((event, order) => ({
     id: `event/${event.id}`, kind: 'event', title: event.title, event, time: exact(eventMinute(event)), order,
   }));
 
   for (const routine of data.routines) {
-    const version = data.versions.reduce<(typeof data.versions)[number] | undefined>((latest, candidate) =>
-      candidate.routineId === routine.id && candidate.startsOn <= day && (!latest || latest.startsOn < candidate.startsOn)
-        ? candidate : latest, undefined);
+    const version = routineVersionOnDay(data.versions, routine.id, day);
     if (!version) continue;
     const record = data.records[recordKey(day, routine.id)];
     if (!record && ((routine.endsOn && routine.endsOn < day) ||
@@ -46,10 +72,19 @@ export function buildTimeline(day: string, data: DayData, events: CalendarEvent[
     if (!time) continue;
     const basis = record ? record.fixedBasis : relative ? firstMinute : undefined;
     rows.push({
-      id: `routine/${routine.id}`, kind: 'routine', routineId: routine.id, title: record?.change.title ?? version.title,
+      id: routineRowPrefix + routine.id, kind: 'routine', routineId: routine.id, title: record?.change.title ?? version.title,
       time, basis: record?.change.time ? undefined : basis, order: routine.order, note: record?.change.note,
       chore: version.kind === 'chore', timer: version.timer, duration: version.duration, change: record?.change,
       completedAt: record?.completedAt, skipped: record?.skipped,
+    });
+  }
+
+  for (const item of Object.values(data.dayItems)) {
+    if (item.day !== day) continue;
+    const { id, title, time, order, note, duration, timer, completedAt } = item;
+    rows.push({
+      id: dayItemRowId(id), kind: 'dayItem', itemId: id, chore: item.kind === 'chore',
+      title, time, order, note, duration, timer, completedAt,
     });
   }
 
@@ -81,13 +116,14 @@ export function buildTimeline(day: string, data: DayData, events: CalendarEvent[
   });
 
   rows.sort((a, b) => sortMinute(a.time) - sortMinute(b.time) || rank[a.kind] - rank[b.kind] || a.order - b.order);
-  const isSkipped = (row: TimelineRow) => 'skipped' in row && row.skipped;
+  const isSkipped = (row: DayTimelineRow) => 'skipped' in row && row.skipped;
   return { cards, candidates, rows: rows.filter(row => !isSkipped(row)), skipped: rows.filter(isSkipped) };
 }
 
 export function dayHasItems(day: string, data: DayData, events: CalendarEvent[]): boolean {
   return eventsOnDay(day, events).length > 0 ||
     mealSlots.some(slot => !!data.meals[mealKey(day, slot)]) ||
+    Object.values(data.dayItems).some(item => item.day === day) ||
     data.routines.some(routine => hasChange(data.records[recordKey(day, routine.id)]?.change));
 }
 

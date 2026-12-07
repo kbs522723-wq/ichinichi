@@ -1,13 +1,14 @@
 import { act, createElement, type ReactNode, useState } from 'react';
 import {
-  addPerson, addRoutine, editPerson, editRoutine, hasSampleItems, insertSamples, latestRoutineVersion,
-  moveRoutine, removePerson, removeRoutine, removeSamples,
+  addDayItem, addPerson, addRoutine, editDayItem, editPerson, editRoutine, hasSampleItems, insertSamples, latestRoutineVersion,
+  moveRoutine, newDayItemId, removeDayItem, removePerson, removeRoutine, removeSamples, timelineEntryOptions, toggleCompletion,
+  type DayItemFields,
 } from '../dayMutations';
 import { dateLabel, localDate, offsetDay, weekdays } from '../dates';
 import { type DayData, type RoutineVersion, type Timer, recordKey } from '../model';
 import { sampleEvents, starterData } from '../sample';
 import { startTimer } from '../timer';
-import { buildTimeline, routineRecord } from '../timeline';
+import { buildTimeline, dayItemRowId, routineRecord } from '../timeline';
 
 jest.mock('react-native', () => jest.requireActual('react-native-web'));
 jest.mock('react-native-reanimated', () => {
@@ -26,6 +27,7 @@ jest.mock('../calendarSource', () => ({ readEvents: jest.fn() }));
 jest.mock('../glass', () => jest.requireActual('../glass.web'));
 jest.mock('../motion', () => ({ ...jest.requireActual('../motion'), useLessMotion: () => true }));
 jest.mock('../notifications', () => ({ askForTimerNotifications: jest.fn() }));
+jest.mock('../TimePicker', () => jest.requireActual('../TimePicker.tsx'));
 jest.mock('../useDayData', () => ({ useDayData: jest.fn() }));
 
 const today = '2026-12-07';
@@ -54,6 +56,113 @@ test('本人を付け替え、本人の印を外す操作では本人がいな�
   expect(starting.people.find(person => person.self)?.id).toBe('self');
   const added = addPerson(renamed, { name: 'はる', color: '#984859', self: true });
   expect(added.people.filter(person => person.self)).toMatchObject([{ name: 'はる' }]);
+});
+
+const itemFields = { title: '試しの項目', kind: 'routine', time: { mode: 'exact', minute: 425 }, timer: 10 } as const;
+
+test('選んだ日の末尾にだけ追加し、他の日に登録した項目とも番号が重ならない', () => {
+  const data = [yesterday, today, tomorrow, today].reduce((previous, day, index) =>
+    addDayItem(previous, day, `test-item-${index}`, itemFields), starterData(today));
+  const items = Object.values(data.dayItems);
+  expect(items.map(item => [item.day, item.order])).toEqual([[yesterday, 0], [today, 0], [tomorrow, 0], [today, 1]]);
+  expect(new Set(items.map(item => item.id)).size).toBe(4);
+});
+
+test('同じ時刻に追加・削除・別の日へ追加しても番号の再利用で古い書き込みが当たらない', () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(localDate(today).getTime());
+  try {
+    const firstId = newDayItemId();
+    const first = addDayItem(starterData(today), today, firstId, itemFields);
+    const empty = removeDayItem(first, today, firstId);
+    const secondId = newDayItemId();
+    const second = addDayItem(empty, tomorrow, secondId, itemFields);
+    expect(secondId).not.toBe(firstId);
+    expect(Object.keys(second.dayItems)).toEqual([secondId]);
+    expect(editDayItem(second, today, firstId, { ...itemFields, title: '古い編集' })).toBe(second);
+    expect(removeDayItem(second, today, firstId)).toBe(second);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test('日付の異なる編集と削除は当該番号の項目にもタイマーにも触れない', () => {
+  const id = 'item-1';
+  const added = addDayItem(starterData(today), today, id, itemFields);
+  const data = { ...added, timer: startTimer(today, dayItemRowId(id), 10, 'countdown', 10) };
+  expect(editDayItem(data, tomorrow, id, { ...itemFields, timer: undefined })).toBe(data);
+  expect(removeDayItem(data, tomorrow, id)).toBe(data);
+});
+
+test('編集・完了・削除では指定した項目だけを書き換える', () => {
+  const initial = complete(starterData(today), today, 'curtains');
+  const data = addDayItem(addDayItem(initial, tomorrow, 'item-1', itemFields), today, 'item-2', itemFields);
+  const [other, item] = Object.values(data.dayItems);
+  const row = buildTimeline(today, data, []).rows.find(row => row.kind === 'dayItem')!;
+  expect(row.kind).toBe('dayItem');
+  if (row.kind !== 'dayItem') throw new Error('Expected a day item');
+  const fields: DayItemFields = {
+    title: '試しの項目を変更', kind: 'chore', time: { mode: 'approx', minute: 655 },
+    duration: 8, timer: 20, note: '試しのメモ',
+  };
+  const completed = toggleCompletion(data, today, row, 100);
+  expect(completed.dayItems[item.id]).toEqual({ ...item, completedAt: 100 });
+  const edited = editDayItem(completed, today, item.id, fields);
+  expect(edited.dayItems[item.id]).toEqual({ ...item, ...fields, completedAt: 100 });
+  const cleared = toggleCompletion(edited, today, row, 200);
+  expect(cleared.dayItems[item.id]).toEqual({ ...item, ...fields });
+  const removed = removeDayItem(cleared, today, item.id);
+  expect(removed.dayItems).toEqual({ [other.id]: other });
+  for (const result of [completed, edited, cleared, removed]) {
+    expect(result.dayItems[other.id]).toBe(other);
+    expect(result.routines).toBe(initial.routines);
+    expect(result.versions).toBe(initial.versions);
+    expect(result.records).toBe(initial.records);
+  }
+  expect(toggleCompletion(removed, today, row, 300)).toBe(removed);
+});
+
+test('削除・完了・タイマーなしへの編集は対象のタイマーを同じ書き込みで解除する', () => {
+  const data = addDayItem(addDayItem(starterData(today), today, 'item-1', itemFields), tomorrow, 'item-2', itemFields);
+  const [item, other] = Object.values(data.dayItems);
+  const row = buildTimeline(today, data, []).rows.find(row => row.kind === 'dayItem')!;
+  if (row.kind !== 'dayItem') throw new Error('Expected a day item');
+  const timer = startTimer(today, dayItemRowId(item.id), 10, 'countdown', 10);
+  const inProgress = { ...data, timer };
+  expect(removeDayItem(inProgress, today, item.id).timer).toBeNull();
+  expect(toggleCompletion(inProgress, today, row, 100).timer).toBeNull();
+  const edited = editDayItem(inProgress, today, item.id, {
+    title: item.title, kind: item.kind, time: { mode: 'band', band: '昼' },
+  });
+  expect(edited.timer).toBeNull();
+  expect(edited.dayItems[item.id].timer).toBeUndefined();
+  expect(editDayItem(inProgress, today, item.id, { ...itemFields, note: '試しのメモ' }).timer).toBe(timer);
+  const anotherTimer = startTimer(tomorrow, dayItemRowId(other.id), 10, 'countdown', 10);
+  const otherInProgress = { ...data, timer: anotherTimer };
+  expect(removeDayItem(otherInProgress, today, item.id).timer).toBe(anotherTimer);
+  expect(toggleCompletion(otherInProgress, today, row, 100).timer).toBe(anotherTimer);
+  expect(editDayItem(otherInProgress, today, item.id, { ...itemFields, timer: undefined }).timer).toBe(anotherTimer);
+});
+
+test('同じ表示行から続けて2回押しても保存時の値から反転し、元の完了状態に戻る', () => {
+  const data = addDayItem(starterData(today), today, 'item-1', itemFields);
+  const rows = buildTimeline(today, data, []).rows.filter(row => row.kind === 'routine' || row.kind === 'prep' || row.kind === 'dayItem');
+  expect(new Set(rows.map(row => row.kind))).toEqual(new Set(['routine', 'prep', 'dayItem']));
+  for (const row of rows) {
+    const completion = (value: DayData) => buildTimeline(today, value, []).rows.find(item => item.id === row.id);
+    const queued = [100, 200].map(at => (previous: DayData) => toggleCompletion(previous, today, row, at));
+    const once = queued[0](data);
+    const twice = queued[1](once);
+    expect(completion(once)).toMatchObject({ completedAt: 100 });
+    expect(completion(twice)).toMatchObject({ completedAt: undefined });
+  }
+});
+
+test('時系列の追加入口は終了していない繰り返しと残っている見本で出し分ける', () => {
+  const active = starterData(today);
+  const ended = { ...active, routines: active.routines.map(item => ({ ...item, endsOn: yesterday })) };
+  expect(timelineEntryOptions(active)).toEqual({ showRoutineRegistration: false, showSamples: false });
+  expect(timelineEntryOptions(ended)).toEqual({ showRoutineRegistration: true, showSamples: false });
+  expect(timelineEntryOptions({ ...ended, bagItems: [] })).toEqual({ showRoutineRegistration: true, showSamples: true });
 });
 
 test('本人とカレンダーに割り当てた家族は消せない', () => {
@@ -241,7 +350,71 @@ test('並べ替えでは途中の終了済みの繰り返しを飛ばして画�
   expect(eveningIds(moved, yesterday)).toEqual(['laundry', ended.id, 'water']);
 });
 
-test('過去の日を選んで設定から曜日を保存すると実際の明日から変わる', async () => {
+const firstTitle = '試しの項目1';
+const secondTitle = '試しの項目2';
+
+function twoDayItems() {
+  const data = addDayItem(starterData(today), today, 'item-1', { ...itemFields, title: firstTitle });
+  return addDayItem(data, today, 'item-2', { ...itemFields, title: secondTitle });
+}
+
+describe('日画面のシート', () => {
+  let harness: ReturnType<typeof createDayScreenHarness>;
+  beforeAll(() => { harness = createDayScreenHarness(); }, 60_000);
+  afterAll(() => harness?.dispose());
+
+  test('過去の日を選んで設定から曜日を保存すると実際の明日から変わる', async () => {
+    const initial = complete(starterData(yesterday), today, 'curtains');
+    await harness.run(initial, async ({ container, press, getSaved }) => {
+      await press('前の7日');
+      await press(dateLabel(yesterday));
+      expect(container.querySelector('[data-testid="selected-day"]')?.textContent).toBe(dateLabel(yesterday));
+      await press('設定');
+      await press('繰り返しの項目', true);
+      await press(fields.title, true);
+      await press(weekdays[localDate(today).getDay()], true);
+      await press('保存', true);
+
+      const saved = getSaved();
+      const version = latestRoutineVersion(saved, 'curtains');
+      expect(version?.startsOn).toBe(tomorrow);
+      expect(version?.weekdays).toEqual(weekdays.map((_, day) => day).filter(day => day !== localDate(today).getDay()));
+      expect(routinesOn(saved, today).find(row => row.routineId === 'curtains')?.completedAt).toBe(localDate(today).getTime());
+    });
+  }, 15_000);
+
+  test('シートを開いたまま別の項目や新規へ移ると入力欄が切り替わる', async () => {
+    await harness.run(twoDayItems(), async ({ press }) => {
+      const title = () => document.querySelector<HTMLInputElement>('[data-testid="sheet-panel"] input[aria-label="題名"]')?.value;
+      await press(`${firstTitle}を編集`);
+      expect(title()).toBe(firstTitle);
+      await press(`${secondTitle}を編集`);
+      expect(title()).toBe(secondTitle);
+      await press('項目を足す');
+      expect(title()).toBe('');
+    });
+  }, 15_000);
+
+  test('削除を待つ間に別のシートを開いても先の完了で閉じない', async () => {
+    let finishSaving!: () => void;
+    const inFlight = new Promise<void>(resolve => { finishSaving = resolve; });
+    await harness.run(twoDayItems(), async ({ press, getSaved }) => {
+      await press(`${firstTitle}を編集`);
+      await press('消す', true);
+      expect(getSaved().dayItems['item-1']).toBeDefined();
+      await press('閉じる', true);
+      await press(`${secondTitle}を編集`);
+      await act(async () => { finishSaving(); });
+
+      expect(getSaved().dayItems['item-1']).toBeUndefined();
+      expect(getSaved().dayItems['item-2'].title).toBe(secondTitle);
+      const title = document.querySelector<HTMLInputElement>('[data-testid="sheet-panel"] input[aria-label="題名"]');
+      expect(title?.value).toBe(secondTitle);
+    }, () => inFlight);
+  }, 15_000);
+});
+
+function createDayScreenHarness() {
   const { JSDOM } = require('jsdom') as { JSDOM: new () => { window: Window & typeof globalThis } };
   const { window } = new JSDOM();
   const fixedDate = localDate(today).getTime();
@@ -256,64 +429,60 @@ test('過去の日を選んで設定から曜日を保存すると実際の明�
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
-  try {
-    await checkSettingsFromPastDay();
-  } finally {
+  function dispose() {
     window.close();
     for (const [key, descriptor] of originalGlobals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
   }
-}, 15_000);
 
-async function checkSettingsFromPastDay() {
-  const { default: DayScreen } = require('../DayScreen') as typeof import('../DayScreen');
-  const { createRoot } = require('react-dom/client') as {
-    createRoot: (container: HTMLElement) => { render: (node: ReactNode) => void; unmount: () => void };
-  };
-  const { useDayData } = jest.requireMock('../useDayData') as { useDayData: jest.Mock };
-  const initial = complete(starterData(yesterday), today, 'curtains');
-  let saved = initial;
-  useDayData.mockImplementation((_today: string, selected: string) => {
-    const [data, setData] = useState(initial);
-    return {
-      data, ready: true, schedule: { [selected]: [] }, calendars: { status: 'sample', calendars: [] },
-      now: Date.now(), setError: jest.fn(),
-      update: async (change: (previous: DayData) => DayData) => {
-        saved = change(saved);
-        setData(saved);
-        return true;
-      },
-    };
-  });
-
-  const container = document.body.appendChild(document.createElement('div'));
-  const root = createRoot(container);
-  const press = async (label: string, inSheet = false) => {
-    const scope = inSheet ? document.querySelector('[data-testid="sheet-panel"]') : container;
-    const control = scope?.querySelector<HTMLElement>(`[role="button"][aria-label="${label}"]`);
-    expect(control).toBeTruthy();
-    await act(async () => { control!.click(); });
-  };
   try {
-    await act(async () => root.render(createElement(DayScreen)));
-    await press('前の7日');
-    await press(dateLabel(yesterday));
-    expect(container.querySelector('[data-testid="selected-day"]')?.textContent).toBe(dateLabel(yesterday));
-    await press('設定');
-    await press('繰り返しの項目', true);
-    await press(fields.title, true);
-    await press(weekdays[localDate(today).getDay()], true);
-    await press('保存', true);
+    const { default: DayScreen } = require('../DayScreen') as typeof import('../DayScreen');
+    const { createRoot } = require('react-dom/client') as {
+      createRoot: (container: HTMLElement) => { render: (node: ReactNode) => void; unmount: () => void };
+    };
+    const { useDayData } = jest.requireMock('../useDayData') as { useDayData: jest.Mock };
 
-    const version = latestRoutineVersion(saved, 'curtains');
-    expect(version?.startsOn).toBe(tomorrow);
-    expect(version?.weekdays).toEqual(weekdays.map((_, day) => day).filter(day => day !== localDate(today).getDay()));
-    expect(routinesOn(saved, today).find(row => row.routineId === 'curtains')?.completedAt).toBe(localDate(today).getTime());
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    useDayData.mockReset();
+    async function run(initial: DayData, check: (controls: {
+      container: HTMLElement; press: (label: string, inSheet?: boolean) => Promise<void>; getSaved: () => DayData;
+    }) => Promise<void>, beforeSave?: () => Promise<void>) {
+      let saved = initial;
+      useDayData.mockImplementation((_today: string, selected: string) => {
+        const [data, setData] = useState(initial);
+        return {
+          data, ready: true, schedule: { [selected]: [] }, calendars: { status: 'sample', calendars: [] },
+          now: Date.now(), setError: jest.fn(),
+          update: async (change: (previous: DayData) => DayData) => {
+            await beforeSave?.();
+            saved = change(saved);
+            setData(saved);
+            return true;
+          },
+        };
+      });
+
+      const container = window.document.body.appendChild(window.document.createElement('div'));
+      const root = createRoot(container);
+      const press = async (label: string, inSheet = false) => {
+        const scope = inSheet ? window.document.querySelector('[data-testid="sheet-panel"]') : container;
+        const control = scope?.querySelector<HTMLElement>(`[role="button"][aria-label="${label}"]`);
+        expect(control).toBeTruthy();
+        await act(async () => { control!.click(); });
+      };
+      try {
+        await act(async () => root.render(createElement(DayScreen)));
+        await check({ container, press, getSaved: () => saved });
+      } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        useDayData.mockReset();
+      }
+    }
+
+    return { dispose, run };
+  } catch (error) {
+    dispose();
+    throw error;
   }
 }

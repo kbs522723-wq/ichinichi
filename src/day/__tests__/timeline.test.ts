@@ -1,9 +1,60 @@
 import { localDate, offsetDay } from '../dates';
+import { addDayItem } from '../dayMutations';
 import { type CalendarEvent, type DayData, recordKey } from '../model';
 import { sampleEvents, starterData } from '../sample';
-import { bagCount, buildTimeline, dayHasItems, exact, routineRecord } from '../timeline';
+import { startTimer } from '../timer';
+import { bagCount, buildTimeline, dayHasItems, dayItemRowId, exact, getTimerName, routineRecord } from '../timeline';
 
 const day = '2026-12-04';
+
+test('12月7日に足した項目はその日の同時刻の繰り返しの後に登録順で並ぶ', () => {
+  const target = '2026-12-07';
+  const fields = { kind: 'routine', time: { mode: 'exact', minute: 425 } } as const;
+  const first = addDayItem(starterData(day), target, 'item-1', { ...fields, title: '試しの項目1', timer: 15 });
+  const data = addDayItem(first, target, 'item-2', { ...fields, title: '試しの項目2' });
+  const sameTime = buildTimeline(target, data, []).rows.filter(row => row.time.mode === 'exact' && row.time.minute === 425);
+  expect(sameTime.map(row => row.title)).toEqual(['カーテンを開ける', '試しの項目1', '試しの項目2']);
+  expect(sameTime[1]).toMatchObject({ kind: 'dayItem', timer: 15 });
+  expect(sameTime[1]).not.toHaveProperty('change');
+  for (const adjacent of ['2026-12-06', '2026-12-08']) {
+    expect(buildTimeline(adjacent, data, []).rows.some(row => row.kind === 'dayItem')).toBe(false);
+    expect(dayHasItems(adjacent, data, [])).toBe(false);
+  }
+  expect(dayHasItems(target, data, [])).toBe(true);
+});
+
+test('タイマー名は番号と日付が一致するその日だけの項目の題名を使う', () => {
+  const data = addDayItem(starterData(day), day, 'item-1', {
+    title: '試しの項目', kind: 'routine', time: exact(425), timer: 10,
+  });
+  const timer = startTimer(day, dayItemRowId('item-1'), 10, 'countdown', 10);
+  expect(getTimerName({ ...data, timer })).toBe('試しの項目');
+  expect(getTimerName({ ...data, timer: { ...timer, day: offsetDay(day, 1) } })).toBe('タイマー');
+  expect(getTimerName({ ...data, timer: { ...timer, rowId: dayItemRowId('missing') } })).toBe('タイマー');
+});
+
+test('繰り返しのタイマー名は対象日の変更、当時の題名の順に読み、未知の行種別は共通名にする', () => {
+  const data = starterData(day);
+  const timer = startTimer(day, 'routine/curtains', 10, 'countdown', 10);
+  const row = buildTimeline(day, data, []).rows.find(row => row.id === timer.rowId);
+  if (row?.kind !== 'routine') throw new Error('Expected a routine');
+  const record = { ...routineRecord(data, day, row), change: { title: '試しの題名に変更' } };
+  const records = { [recordKey(day, row.routineId)]: record };
+  const version = data.versions.find(item => item.routineId === row.routineId)!;
+  const versions = [...data.versions, { ...version, startsOn: offsetDay(day, 1), title: '翌日の試しの題名' }];
+  expect(getTimerName({ ...data, versions, timer })).toBe(row.title);
+  expect(getTimerName({ ...data, versions, records, timer })).toBe(record.change.title);
+  expect(getTimerName({ ...data, records, timer: { ...timer, rowId: 'unknown/curtains' } })).toBe('タイマー');
+});
+
+test('休みにしただけの繰り返しがあっても帯に点を付けない', () => {
+  const target = offsetDay(day, 2);
+  const data = starterData(day);
+  const row = buildTimeline(target, data, []).rows.find(row => row.kind === 'routine')!;
+  const record = { ...routineRecord(data, target, row), skipped: true };
+  data.records[recordKey(target, row.routineId)] = record;
+  expect(dayHasItems(target, data, [])).toBe(false);
+});
 
 function stamp(date: string, hour: number, minute = 0) {
   const time = localDate(date);

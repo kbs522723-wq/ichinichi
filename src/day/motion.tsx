@@ -125,6 +125,18 @@ export function CheckMark({ checked, reduce, square }: { checked: boolean; reduc
   );
 }
 
+export function EditButton({ label, reduce, onPress }: { label: string; reduce: boolean; onPress: () => void }) {
+  return (
+    <Tap label={label} reduce={reduce} onPress={onPress} contentStyle={styles.check}>
+      <View pointerEvents="none" style={styles.pencil}>
+        <View style={styles.pencilTip} />
+        <View style={styles.pencilBody} />
+        <View style={styles.pencilEraser} />
+      </View>
+    </Tap>
+  );
+}
+
 export function Completion({ children, done, reduce, style, testID }: PropsWithChildren<{
   done: boolean; reduce: boolean; style: StyleProp<ViewStyle>; testID: string;
 }>) {

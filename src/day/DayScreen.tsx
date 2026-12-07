@@ -1,30 +1,33 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { PanResponder, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Background } from './atmosphere';
-import { dateLabel, dayKey, formatTime, localDate, minuteOfDay, offsetDay, weekdays } from './dates';
+import { addDayItem, editDayItem, insertSamples, newDayItemId, removeDayItem, timelineEntryOptions, toggleCompletion, type CompletableRow } from './dayMutations';
+import { dateLabel, dateStripPage, dateStripRange, dayKey, formatTime, isInDateStrip, localDate, minuteOfDay, weekdays } from './dates';
 import { Glass } from './glass';
-import { type CalendarEvent, type DayChange, type DayData, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
-import { Button, CheckMark, Completion, DaySelection, Enter, Skeleton, Tap, useLessMotion } from './motion';
+import { type CalendarEvent, type DayChange, type DayData, type DayItem, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
+import { Button, CheckMark, Completion, DaySelection, EditButton, Enter, Skeleton, Tap, useLessMotion } from './motion';
 import { askForTimerNotifications } from './notifications';
 import { readEvents } from './calendarSource';
 import { SettingsSheet } from './SettingsSheet';
-import { EditMeal, EditRoutine, RecipeContent, Sheet } from './sheets';
+import { EditDayItem, EditMeal, EditRoutine, RecipeContent, Sheet } from './sheets';
 import { palette, styles, wideScreen } from './styles';
 import { TimerControl } from './TimerControl';
-import { bagCount, buildTimeline, dayHasItems, eventsOnDay, newBagRecord, routineRecord } from './timeline';
+import { bagCount, buildTimeline, dayHasItems, newBagRecord, routineRecord, type DayTimelineRow } from './timeline';
 import { pauseOrResume, startTimer } from './timer';
 import { useDayData } from './useDayData';
 
 type RoutineRow = Extract<TimelineRow, { kind: 'routine' }>;
 type BagRow = Extract<TimelineRow, { kind: 'bag' }>;
+type TimerRow = Extract<CompletableRow, { kind: 'routine' | 'dayItem' }>;
 type OpenSheet = { kind: 'routine'; row: RoutineRow } | { kind: 'bag'; row: BagRow } |
-  { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'settings' } |
+  { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'settings'; initialSection?: 'routines' } |
+  { kind: 'dayItem'; day: string; item?: DayItem } |
   { kind: 'timer'; start: () => void };
 
 function emptyTimeline() {
-  return { rows: [] as TimelineRow[], skipped: [] as TimelineRow[], cards: [] as CalendarEvent[], candidates: [] as CalendarEvent[] };
+  return { rows: [] as DayTimelineRow[], skipped: [] as DayTimelineRow[], cards: [] as CalendarEvent[], candidates: [] as CalendarEvent[] };
 }
 
 export default function DayScreen() {
@@ -39,50 +42,56 @@ export default function DayScreen() {
   const { width } = useWindowDimensions();
   const wide = width >= wideScreen;
   const reduce = useLessMotion();
-  const days = useMemo(() => Array.from({ length: 7 }, (_, index) => offsetDay(today, week * 7 + index)), [today, week]);
-  const selectedIndex = days.indexOf(selected);
+  const range = useMemo(() => dateStripRange(today), [today]);
+  const { slots, days, canGoBack, canGoForward } = useMemo(() => dateStripPage(today, week, range), [today, week, range]);
+  const selectedIndex = slots.indexOf(selected);
+  const moveWeek = useCallback((step: -1 | 1) => {
+    setWeek(previous => {
+      const page = dateStripPage(today, previous, range);
+      return (step < 0 ? page.canGoBack : page.canGoForward) ? previous + step : previous;
+    });
+  }, [today, range]);
   const swipe = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, state) => Math.abs(state.dx) > 18 && Math.abs(state.dx) > Math.abs(state.dy) * 1.5,
     onPanResponderRelease: (_, state) => {
-      if (Math.abs(state.dx) > 40) setWeek(previous => Math.max(-52, Math.min(52, previous + (state.dx < 0 ? 1 : -1))));
+      if (Math.abs(state.dx) > 40) moveWeek(state.dx < 0 ? 1 : -1);
     },
-  }), []);
+  }), [moveWeek]);
   const state = useDayData(today, selected, days);
   const { data, schedule, calendars, error, loadError, setError, update, timerName, now } = state;
   const sheet = data ? openSheet : null;
   const selectedEvents = schedule[selected];
   const timeline = useMemo(() => data
     ? buildTimeline(selected, data, selectedEvents ?? []) : emptyTimeline(), [data, selected, selectedEvents]);
+  const entries = data && timelineEntryOptions(data);
   const close = () => setSheet(null);
   function show(next: OpenSheet) {
     setSheetError('');
     setSheet(next);
   }
 
+  async function saveForSheet(change: (previous: DayData) => DayData) {
+    const started = sheet;
+    const ok = await update(change);
+    if (ok) setSheet(open => open === started ? null : open);
+    return ok;
+  }
+
   function selectDay(day: string) {
+    if (!isInDateStrip(day, range)) return;
     setSheet(null);
     setError('');
     setSelection(previous => day === previous.day ? previous : { day, direction: day < previous.day ? -1 : 1 });
   }
 
-  function toggle(row: RoutineRow | Extract<TimelineRow, { kind: 'prep' }>) {
-    const completedAt = row.completedAt === undefined ? Date.now() : undefined;
-    void update(previous => {
-      if (row.kind === 'prep') {
-        const key = mealKey(selected, row.meal.slot);
-        return { ...previous, meals: { ...previous.meals, [key]: { ...previous.meals[key], prepCompletedAt: completedAt } } };
-      }
-      const key = recordKey(selected, row.routineId);
-      const current = routineRecord(previous, selected, row);
-      const timer = completedAt !== undefined && previous.timer?.day === selected && previous.timer.rowId === row.id
-        ? null : previous.timer;
-      return { ...previous, timer, records: { ...previous.records, [key]: { ...current, completedAt } } };
-    }, true);
+  function toggle(row: CompletableRow) {
+    const at = Date.now();
+    void update(previous => toggleCompletion(previous, selected, row, at), true);
   }
 
   async function changeRoutine(row: RoutineRow, change: DayChange, skipped?: boolean) {
     if (!hasChange(change) && skipped === undefined) { close(); return true; }
-    const ok = await update(previous => {
+    return saveForSheet(previous => {
       const key = recordKey(selected, row.routineId);
       const current = routineRecord(previous, selected, row);
       const timer = skipped && previous.timer?.day === selected && previous.timer.rowId === row.id ? null : previous.timer;
@@ -93,8 +102,6 @@ export default function DayScreen() {
         } },
       };
     });
-    if (ok) close();
-    return ok;
   }
 
   function toggleItem(row: BagRow, id: string) {
@@ -109,11 +116,10 @@ export default function DayScreen() {
     }, true);
   }
 
-  async function skipBag(row: BagRow, skipped: boolean) {
-    const ok = await update(previous => ({
+  function skipBag(row: BagRow, skipped: boolean) {
+    return saveForSheet(previous => ({
       ...previous, bags: { ...previous.bags, [selected]: { ...(previous.bags[selected] ?? row.record), skipped } },
     }));
-    if (ok) close();
   }
 
   async function changeBagEvent(event: CalendarEvent) {
@@ -124,10 +130,10 @@ export default function DayScreen() {
       const events = await readEvents([selected], data.assignments, today);
       const chosen = buildTimeline(selected, data, events).candidates.find(item => item.id === event.id);
       if (!chosen) { setSheetError('予定が見つかりません'); return; }
-      if (await update(previous => ({
+      const ok = await saveForSheet(previous => ({
         ...previous, bags: { ...previous.bags, [selected]: newBagRecord(selected, chosen) },
-      }))) close();
-      else setSheetError('変更を保存できませんでした');
+      }));
+      if (!ok) setSheetError('変更を保存できませんでした');
     } catch {
       setSheetError('予定を読み込めませんでした');
     } finally {
@@ -135,7 +141,7 @@ export default function DayScreen() {
     }
   }
 
-  function askToStart(row: RoutineRow, minutes: Minutes, mode: Timer['mode']) {
+  function askToStart(row: TimerRow, minutes: Minutes, mode: Timer['mode']) {
     const launch = async () => {
       if (startingTimer.current) return;
       startingTimer.current = true;
@@ -146,10 +152,17 @@ export default function DayScreen() {
           setError('通知の許可を確認できませんでした');
         }
         const at = Date.now();
-        await update(previous => ({
-          ...previous, timer: startTimer(selected, row.id, minutes, mode, at),
-          records: { ...previous.records, [recordKey(selected, row.routineId)]: routineRecord(previous, selected, row) },
-        }));
+        await update(previous => {
+          const timer = startTimer(selected, row.id, minutes, mode, at);
+          if (row.kind === 'dayItem') {
+            const item = previous.dayItems[row.itemId];
+            if (item?.day !== selected || !item.timer || item.completedAt !== undefined) return previous;
+            return { ...previous, timer };
+          }
+          const record = routineRecord(previous, selected, row);
+          if (record.completedAt !== undefined || record.skipped) return previous;
+          return { ...previous, timer, records: { ...previous.records, [recordKey(selected, row.routineId)]: record } };
+        });
       } finally {
         startingTimer.current = false;
       }
@@ -160,7 +173,7 @@ export default function DayScreen() {
     } else void launch();
   }
 
-  function updateTimer(row: RoutineRow, pause: boolean) {
+  function updateTimer(row: TimerRow, pause: boolean) {
     const at = Date.now();
     void update(previous => previous.timer?.day === selected && previous.timer.rowId === row.id
       ? { ...previous, timer: pause ? pauseOrResume(previous.timer, at) : null } : previous);
@@ -197,13 +210,14 @@ export default function DayScreen() {
                 </View>
                 <View {...swipe.panHandlers}>
                   <Glass style={styles.dateStrip}>
-                    <Tap label="前の7日" reduce={reduce} disabled={week <= -52} onPress={() => setWeek(week - 1)}
+                    <Tap label="前の7日" reduce={reduce} disabled={!canGoBack} onPress={() => moveWeek(-1)}
                       contentStyle={[styles.button, styles.dateArrow, { minWidth: 30 }]}>
                       <Text style={styles.dateHeading}>‹</Text>
                     </Tap>
                     <View style={styles.days} testID="date-strip">
                       {selectedIndex >= 0 && <DaySelection index={selectedIndex} reduce={reduce} />}
-                      {days.map(day => {
+                      {slots.map((day, index) => {
+                        if (!day) return <View key={`outside-${index}`} style={styles.dayCell} />;
                         const date = localDate(day);
                         const weekday = date.getDay();
                         const dot = dayHasItems(day, data, schedule[day] ?? []);
@@ -219,7 +233,7 @@ export default function DayScreen() {
                         );
                       })}
                     </View>
-                    <Tap label="次の7日" reduce={reduce} disabled={week >= 52} onPress={() => setWeek(week + 1)}
+                    <Tap label="次の7日" reduce={reduce} disabled={!canGoForward} onPress={() => moveWeek(1)}
                       contentStyle={[styles.button, styles.dateArrow, { minWidth: 30 }]}>
                       <Text style={styles.dateHeading}>›</Text>
                     </Tap>
@@ -282,6 +296,7 @@ export default function DayScreen() {
                     <View pointerEvents="none" style={[styles.rule, { left: timeWidth + 13.5 }]} />
                     {timeline.rows.map((row, index) => {
                       const done = 'completedAt' in row && row.completedAt !== undefined;
+                      const itemRow = row.kind === 'routine' || row.kind === 'dayItem' ? row : undefined;
                       const basis = 'basis' in row ? row.basis : undefined;
                       const time = row.time;
                       const currentTimer = data.timer?.rowId === row.id && data.timer.day === selected ? data.timer : null;
@@ -289,6 +304,10 @@ export default function DayScreen() {
                       function editRow() {
                         if (row.kind === 'meal') show({ kind: 'meal', meal: row.meal });
                         if (row.kind === 'routine') show({ kind: 'routine', row });
+                        if (row.kind === 'dayItem') {
+                          const item = data?.dayItems[row.itemId];
+                          if (item) show({ kind: 'dayItem', day: selected, item });
+                        }
                       }
                       const info = (
                         <>
@@ -301,8 +320,8 @@ export default function DayScreen() {
                           {basis !== undefined && <Text style={styles.sub}>{formatTime(basis)}の予定の前に</Text>}
                           {row.kind === 'bag' && row.missing && <Text style={styles.sub}>予定が見つかりません</Text>}
                           {row.kind === 'bag' && <Text style={styles.tag}>外出の前に</Text>}
-                          {row.kind === 'routine' && !!row.duration && <Text style={styles.sub}>約{row.duration}分</Text>}
-                          {row.kind === 'routine' && row.timer && <Text style={styles.tag}>タイマーつき</Text>}
+                          {!!itemRow?.duration && <Text style={styles.sub}>約{itemRow.duration}分</Text>}
+                          {itemRow?.timer && <Text style={styles.tag}>タイマーつき</Text>}
                           {row.kind === 'routine' && hasChange(row.change) && <Text style={styles.tag}>日だけ変更</Text>}
                         </>
                       );
@@ -317,21 +336,17 @@ export default function DayScreen() {
                             <View style={styles.nodeColumn}><View style={[styles.node, person && { backgroundColor: person.color }]} /></View>
                             <Glass small style={styles.rowCard}>
                               <View style={styles.rowMain}>
-                                {row.kind === 'meal' || (row.kind === 'routine' && row.chore) ? (
+                                {row.kind === 'meal' || itemRow?.chore ? (
                                   <Tap style={styles.rowInfo} reduce={reduce} label={`${row.title}を編集`} onPress={editRow}>{info}</Tap>
                                 ) : <View style={styles.rowInfo}>{info}</View>}
                                 <View style={styles.actions}>
-                                  {row.kind === 'routine' && !row.chore && (
-                                    <Tap reduce={reduce} label={`${row.title}を編集`} onPress={editRow} contentStyle={styles.check}>
-                                      <Text style={styles.buttonText}>編集</Text>
-                                    </Tap>
+                                  {itemRow && !itemRow.chore && (
+                                    <EditButton reduce={reduce} label={`${row.title}を編集`} onPress={editRow} />
                                   )}
                                   {row.kind === 'bag' && (
-                                    <Tap reduce={reduce} label="持ち物の確認を編集" onPress={() => show({ kind: 'bag', row })} contentStyle={styles.check}>
-                                      <Text style={styles.buttonText}>編集</Text>
-                                    </Tap>
+                                    <EditButton reduce={reduce} label="持ち物の確認を編集" onPress={() => show({ kind: 'bag', row })} />
                                   )}
-                                  {(row.kind === 'routine' || row.kind === 'prep') && (
+                                  {(row.kind === 'routine' || row.kind === 'dayItem' || row.kind === 'prep') && (
                                     <Tap reduce={reduce} label={`${row.title}の完了`} checked={done} onPress={() => toggle(row)}
                                       contentStyle={styles.check}>
                                       <CheckMark checked={done} reduce={reduce} />
@@ -339,10 +354,10 @@ export default function DayScreen() {
                                   )}
                                 </View>
                               </View>
-                              {row.kind === 'routine' && row.timer && !done && (
-                                <TimerControl defaultMinutes={row.timer} timer={currentTimer} now={now} reduce={reduce}
-                                  onStart={(minutes, mode) => askToStart(row, minutes, mode)}
-                                  onPause={() => updateTimer(row, true)} onReset={() => updateTimer(row, false)} />
+                              {itemRow?.timer && !done && (
+                                <TimerControl key={itemRow.timer} defaultMinutes={itemRow.timer} timer={currentTimer} now={now} reduce={reduce}
+                                  onStart={(minutes, mode) => askToStart(itemRow, minutes, mode)}
+                                  onPause={() => updateTimer(itemRow, true)} onReset={() => updateTimer(itemRow, false)} />
                               )}
                               {row.kind === 'bag' && (
                                 <View style={styles.detail}>
@@ -387,6 +402,16 @@ export default function DayScreen() {
                       ))}
                     </>
                   )}
+                  <View style={styles.wrap}>
+                    <Button label="項目を足す" reduce={reduce} primary onPress={() => show({ kind: 'dayItem', day: selected })} />
+                    {entries?.showRoutineRegistration && (
+                      <Button label="繰り返しの項目を登録する" reduce={reduce}
+                        onPress={() => show({ kind: 'settings', initialSection: 'routines' })} />
+                    )}
+                    {entries?.showSamples && <Button label="見本を入れる" reduce={reduce} onPress={() => {
+                      void update(previous => insertSamples(previous, today));
+                    }} />}
+                  </View>
                 </View>
               </View>
             </Animated.View>
@@ -399,16 +424,26 @@ export default function DayScreen() {
             skip={() => changeRoutine(sheet.row, {}, true)} />
         </Sheet>
       )}
+      {sheet?.kind === 'dayItem' && (
+        <Sheet title={sheet.item ? '項目の編集' : '項目を足す'} close={close} reduce={reduce}>
+          <EditDayItem key={`${sheet.day}/${sheet.item?.id ?? 'new'}`} item={sheet.item} reduce={reduce}
+            save={fields => {
+              const { day, item } = sheet;
+              if (item) return saveForSheet(previous => editDayItem(previous, day, item.id, fields));
+              const id = newDayItemId();
+              return saveForSheet(previous => addDayItem(previous, day, id, fields));
+            }}
+            remove={id => saveForSheet(previous => removeDayItem(previous, sheet.day, id))} />
+        </Sheet>
+      )}
       {sheet?.kind === 'recipe' && (
         <Sheet title="レシピ" close={close} reduce={reduce}><RecipeContent meal={sheet.meal} /></Sheet>
       )}
       {sheet?.kind === 'meal' && (
         <Sheet title={sheet.meal.slot} close={close} reduce={reduce}>
-          <EditMeal meal={sheet.meal} reduce={reduce} save={async meal => {
-            const ok = await update(previous => ({ ...previous, meals: { ...previous.meals, [mealKey(meal.day, meal.slot)]: meal } }));
-            if (ok) close();
-            return ok;
-          }} />
+          <EditMeal meal={sheet.meal} reduce={reduce} save={meal => saveForSheet(previous => ({
+            ...previous, meals: { ...previous.meals, [mealKey(meal.day, meal.slot)]: meal },
+          }))} />
         </Sheet>
       )}
       {sheet?.kind === 'bag' && (
@@ -427,7 +462,7 @@ export default function DayScreen() {
       )}
       {sheet?.kind === 'settings' && data && (
         <SettingsSheet data={data} calendars={calendars} refreshCalendars={state.refreshCalendars}
-          update={update} close={close} reduce={reduce} />
+          update={update} close={close} reduce={reduce} initialSection={sheet.initialSection} />
       )}
       {sheet?.kind === 'timer' && (
         <Sheet title="動作中のタイマーを切り替えますか？" close={close} reduce={reduce}>
