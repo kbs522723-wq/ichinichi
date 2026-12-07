@@ -103,6 +103,14 @@ describe('5点目：終了・再起動の後の通知', () => {
   it('届くはずだけが届けば通る', () => {
     expect(judgeArrivals(xs, new Set(['keep']), new Set(), after).status).toBe('pass');
   });
+  it('届くはずをアプリを開いている間に受けたら、確かめにならないので要確認', () => {
+    const v = judgeArrivals(xs, new Set(['keep']), new Set(), after, new Set(['keep']));
+    expect(v.status).toBe('check');
+    expect(v.detail).toContain('開いている間');
+  });
+  it('開いている間に受けても、取り消した通知が届いたなら崩れた', () => {
+    expect(judgeArrivals(xs, new Set(['keep', 'cancel']), new Set(), after, new Set(['keep'])).status).toBe('fail');
+  });
   it('取り消した通知が届いたら崩れた', () => {
     expect(judgeArrivals(xs, new Set(['keep', 'cancel']), new Set(), after).status).toBe('fail');
   });

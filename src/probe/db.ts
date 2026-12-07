@@ -40,6 +40,10 @@ export function openProbeDb(): Promise<SQLite.SQLiteDatabase> {
           how TEXT NOT NULL,
           at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS probe_fg_answer (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          answer TEXT NOT NULL
+        );
       `);
       return db;
     })();
@@ -144,9 +148,32 @@ export async function markSeen(identifier: string, how: string): Promise<void> {
 }
 
 export async function readSeen(): Promise<Set<string>> {
+  return new Set((await readSeenHow()).keys());
+}
+
+// 最初に見えた形（received＝開いている間に受けた／presented＝通知センターにあった／tapped）。
+// INSERT OR IGNORE なので、最初の形が残る。
+export async function readSeenHow(): Promise<Map<string, string>> {
   const db = await openProbeDb();
-  const rows = await db.getAllAsync<{ identifier: string }>('SELECT identifier FROM probe_seen');
-  return new Set(rows.map((r) => r.identifier));
+  const rows = await db.getAllAsync<{ identifier: string; how: string }>('SELECT identifier, how FROM probe_seen');
+  return new Map(rows.map((r) => [r.identifier, r.how]));
+}
+
+// 7点目の答え。アプリを開き直しても続きから答えられるように残す。
+export async function addFgAnswer(answer: object): Promise<void> {
+  const db = await openProbeDb();
+  await db.runAsync('INSERT INTO probe_fg_answer (answer) VALUES (?)', JSON.stringify(answer));
+}
+
+export async function readFgAnswers<T>(): Promise<T[]> {
+  const db = await openProbeDb();
+  const rows = await db.getAllAsync<{ answer: string }>('SELECT answer FROM probe_fg_answer ORDER BY id');
+  return rows.map((r) => JSON.parse(r.answer) as T);
+}
+
+export async function clearFgAnswers(): Promise<void> {
+  const db = await openProbeDb();
+  await db.runAsync('DELETE FROM probe_fg_answer');
 }
 
 export async function clearSeen(): Promise<void> {

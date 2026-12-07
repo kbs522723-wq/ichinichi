@@ -148,33 +148,49 @@ export const ARRIVAL_GRACE_MS = 60 * 1000;
  * 届いたかどうかは、通知センターに残っているもの・開いている間に受けたもの・タップしたものの和で見る。
  * 通知センターから消すと「届かなかった」に見えるので、画面の説明で消さないように頼む。
  */
+// receivedWhileOpen：アプリを開いている間に受けた通知。終了・再起動の後に届いたことの証拠にならない
+// （2026-12-07 の実機で、時刻前に開いたまま待ち、開いている間に受けた例があった）。
 export function judgeArrivals(
   expectations: Expectation[],
   seen: Set<string>,
   pending: Set<string>,
-  now: number
+  now: number,
+  receivedWhileOpen: Set<string> = new Set()
 ): Verdict {
   if (expectations.length === 0) return { status: 'check', detail: 'まだ仕掛けていない' };
   const lines: string[] = [];
   let waiting = false;
   let bad = false;
+  let invalid = false;
   for (const x of expectations) {
     const label = x.shouldArrive ? '届くはず' : '届かないはず';
     if (now < x.dueAt + ARRIVAL_GRACE_MS && !seen.has(x.identifier)) {
       waiting = true;
-      lines.push(`${x.identifier}（${label}）：まだ時刻前`);
+      lines.push(`${x.identifier}（${label}）：まだ時刻前（${clock(x.dueAt + ARRIVAL_GRACE_MS)} を過ぎてから開く）`);
       continue;
     }
     const arrived = seen.has(x.identifier);
     const ok = arrived === x.shouldArrive;
     if (!ok) bad = true;
+    const open = arrived && receivedWhileOpen.has(x.identifier);
+    if (open && x.shouldArrive) invalid = true;
     const stuck = x.shouldArrive && !arrived && pending.has(x.identifier) ? '（予約が残ったまま）' : '';
-    lines.push(`${x.identifier}（${label}）：${arrived ? '届いた' : '届いていない'}${stuck}`);
+    lines.push(`${x.identifier}（${label}）：${arrived ? '届いた' : '届いていない'}${open ? '（アプリを開いている間）' : ''}${stuck}`);
   }
   if (bad) return { status: 'fail', detail: [...lines, '届く条件を画面の説明に書く'].join('\n') };
+  if (invalid)
+    return {
+      status: 'check',
+      detail: [...lines, 'アプリを開いている間に受けたので、終了・再起動の確かめにならない。仕掛け直し、時刻を過ぎるまで開かない'].join('\n'),
+    };
   if (waiting) return { status: 'wait', detail: lines.join('\n') };
   return { status: 'pass', detail: lines.join('\n') };
 }
+
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+};
 
 // ---- 6 ----
 // iOS の expo-notifications は DATE の予約を「何秒後」の形（UNTimeIntervalNotificationTrigger）で登録し、

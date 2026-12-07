@@ -12,17 +12,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { backupVerdict, compareSnapshots, dayRange, type EventRow } from '@/probe/compare';
 import {
+  addFgAnswer,
   appendLog,
+  clearFgAnswers,
   clearLog,
   clearResults,
   clearSeen,
+  readFgAnswers,
+  readSeenHow,
   markSeen,
   openProbeDb,
   PROBE_DB_NAME,
   readExpectations,
   readLog,
   readResults,
-  readSeen,
   readSnapshot,
   saveExpectations,
   saveResult,
@@ -177,6 +180,7 @@ export default function ProbeScreen() {
     void (async () => {
       await say('起動した');
       setResults(await readResults());
+      setFgAnswers(await readFgAnswers<ForegroundAnswer>());
       try {
         await checkTrial();
       } catch (e) {
@@ -522,9 +526,11 @@ export default function ProbeScreen() {
     for (const p of presented) await markSeen(p.request.identifier, 'presented');
     const last = await Notifications.getLastNotificationResponseAsync();
     if (last) await markSeen(last.notification.request.identifier, 'tapped');
-    const seen = await readSeen();
+    const how = await readSeenHow();
+    const seen = new Set(how.keys());
+    const whileOpen = new Set([...how].filter(([, h]) => h === 'received').map(([id]) => id));
     const pending = new Set((await Notifications.getAllScheduledNotificationsAsync()).map((x) => x.identifier));
-    const v = judgeArrivals(expectations, seen, pending, Date.now());
+    const v = judgeArrivals(expectations, seen, pending, Date.now(), whileOpen);
     await saveResult('5', v.status, v.detail);
     setResults(await readResults());
     await say(`【判定 5：${STATUS_LABEL[v.status]}】${v.detail}`);
@@ -584,7 +590,9 @@ export default function ProbeScreen() {
   const answerForeground = (sawBanner: boolean, heardSound: boolean) =>
     run('開いている間の答え', async () => {
       if (!fgCase) return;
-      const next = [...fgAnswers, { ...fgCase, sawBanner, heardSound }];
+      const answer = { ...fgCase, sawBanner, heardSound };
+      await addFgAnswer(answer);
+      const next = [...fgAnswers, answer];
       setFgAnswers(next);
       setFgWaiting(false);
       await judge('7', judgeForeground(next));
@@ -593,6 +601,7 @@ export default function ProbeScreen() {
   const resetAll = () =>
     run('判定を消す', async () => {
       await clearResults();
+      await clearFgAnswers();
       setResults([]);
       setFgAnswers([]);
       setFgWaiting(false);
