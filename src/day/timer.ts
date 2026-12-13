@@ -68,16 +68,22 @@ export function startTimer(day: string, rowId: string, minutes: Minutes, mode: T
   return { ...base, mode, endsAt, notificationId: notificationIdFor(rowId, endsAt) };
 }
 
-export function pauseOrResume(timer: Timer | null, now: number): Timer | null {
-  if (!timer || timer.mode !== 'countdown') return timer;
+export function pauseTimer(timer: Timer | null, now: number): Timer | null {
+  if (timer?.status !== 'running' || timer.mode !== 'countdown') return timer;
+  if (timer.endsAt <= now) return reconcileTimer(timer, now);
   const { day, rowId, minutes, mode } = timer;
-  const base = { day, rowId, minutes, mode, updatedAt: now };
-  if (timer.status === 'paused') {
-    const endsAt = now + timer.remainingMs;
-    return { ...base, status: 'running', endsAt, notificationId: notificationIdFor(rowId, endsAt) };
-  }
-  if (timer.status !== 'running' || timer.endsAt <= now) return reconcileTimer(timer, now);
-  return { ...base, status: 'paused', remainingMs: timer.endsAt - now };
+  return { day, rowId, minutes, mode, updatedAt: now, status: 'paused', remainingMs: timer.endsAt - now };
+}
+
+export function resumeTimer(timer: Timer | null, now: number): Timer | null {
+  if (timer?.status !== 'paused') return timer;
+  const { day, rowId, minutes, mode } = timer;
+  const endsAt = now + timer.remainingMs;
+  return { day, rowId, minutes, mode, updatedAt: now, status: 'running', endsAt, notificationId: notificationIdFor(rowId, endsAt) };
+}
+
+export function pauseOrResume(timer: Timer | null, now: number): Timer | null {
+  return timer?.status === 'paused' ? resumeTimer(timer, now) : pauseTimer(timer, now);
 }
 
 export function normalizeNotificationId(timer: Timer | null): Timer | null {

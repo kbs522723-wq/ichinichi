@@ -2,7 +2,7 @@ import { addDayItem, changeRoutineForDay, editDayItem, editRoutine, removeDayIte
 import type { Timer } from '../model';
 import { starterData } from '../sample';
 import { buildTimeline } from '../timeline';
-import { changeTimerMode, needsTimerSwitchConfirmation, pauseOrResume, reconcileTimer, selectTimerLength, startTimer, stopTimer } from '../timer';
+import { changeTimerMode, needsTimerSwitchConfirmation, pauseTimer, reconcileTimer, resumeTimer, selectTimerLength, startTimer, stopTimer, timerMs } from '../timer';
 
 const target = { day: '2026-12-07', rowId: 'routine/curtains' };
 const other = { ...target, rowId: 'day-item/book' };
@@ -12,7 +12,7 @@ const end = start + 600_000;
 const hour = 3_600_000;
 const running = startTimer(target.day, target.rowId, 10, 'countdown', start);
 const stopwatch = startTimer(target.day, target.rowId, 10, 'stopwatch', start);
-const paused = pauseOrResume(running, start + 100)!;
+const paused = pauseTimer(running, start + 100)!;
 const finished = reconcileTimer(running, end)!;
 const idle = stopTimer(finished, 'dismiss', end + 1)!;
 
@@ -21,11 +21,12 @@ test('スタート・一時停止・再開は時刻と予約識別子を更新�
     ...base, updatedAt: start, status: 'running', endsAt: end, notificationId: 'timer-routine/curtains-601000',
   });
   expect(paused).toStrictEqual({ ...base, updatedAt: start + 100, status: 'paused', remainingMs: 599_900 });
-  expect(pauseOrResume(paused, start + 500)).toStrictEqual({
+  expect(resumeTimer(paused, start + 500)).toStrictEqual({
     ...base, status: 'running', updatedAt: start + 500, endsAt: end + 400, notificationId: 'timer-routine/curtains-601400',
   });
   expect(stopwatch).toStrictEqual({ ...base, mode: 'stopwatch', status: 'running', updatedAt: start });
-  expect(pauseOrResume(stopwatch, start + 100)).toBe(stopwatch);
+  expect(pauseTimer(stopwatch, start + 100)).toBe(stopwatch);
+  expect(resumeTimer(stopwatch, start + 100)).toBe(stopwatch);
 });
 
 test.each([-1, 0, 1])('段1：終了時刻との差が %i ms のときの状態を2回照合する', delta => {
@@ -52,23 +53,39 @@ test('13時間後の初回照合でも終了を表示し、終了・従来の対
 });
 
 test.each([running, paused, finished, stopwatch])('やり直しは $mode の $status を対象つきの待機に戻す', timer => {
-  expect(stopTimer(timer, 'reset', end + 1)).toStrictEqual({ ...base, mode: timer.mode, status: 'idle', updatedAt: end + 1 });
+  const reset = stopTimer(timer, 'reset', end + 1);
+  expect(reset).toStrictEqual({ ...base, mode: timer.mode, status: 'idle', updatedAt: end + 1 });
+  expect(timerMs(reset, end + 100, timer.minutes)).toBe(timer.mode === 'stopwatch' ? 0 : timer.minutes * 60_000);
 });
 
-test('種類の切り替えと長さの選択は対象行の許された状態だけを書き換える', () => {
+test('対象行の種類の切り替えは動作中・一時停止・終了で保存し、待機では保存しない', () => {
   const now = end + 2;
   for (const timer of [running, paused, finished]) {
     expect(changeTimerMode(timer, target, 'stopwatch', now)).toStrictEqual({ ...base, status: 'idle', mode: 'stopwatch', updatedAt: now });
-    expect(changeTimerMode(timer, other, 'stopwatch', now)).toBe(timer);
   }
-  for (const timer of [running, paused]) expect(selectTimerLength(timer, target, 15, now)).toBe(timer);
-  for (const timer of [finished, idle]) {
-    expect(selectTimerLength(timer, target, 15, now)).toStrictEqual({ ...base, minutes: 15, status: 'idle', updatedAt: now });
-    expect(selectTimerLength(timer, other, 15, now)).toBe(timer);
-  }
-  expect(changeTimerMode(null, other, 'stopwatch', now)).toBeNull();
   expect(changeTimerMode(idle, target, 'stopwatch', now)).toBe(idle);
-  expect(selectTimerLength(null, other, 15, now)).toBeNull();
+});
+
+test('対象行の動作中・一時停止は長さを変更できない', () => {
+  for (const timer of [running, paused]) expect(selectTimerLength(timer, target, 15, end)).toBe(timer);
+});
+
+test('終了した対象行で長さを選ぶと選んだ長さの待機になり、知らせが消える', () => {
+  expect(selectTimerLength(finished, target, 20, end + 1)).toStrictEqual({ ...base, minutes: 20, status: 'idle', updatedAt: end + 1 });
+});
+
+test('待機の対象行で長さを選ぶと種類と対象を保って長さを保存する', () => {
+  const saved = { ...idle, status: 'idle', mode: 'stopwatch' } as const;
+  expect(selectTimerLength(saved, target, 30, end + 2)).toStrictEqual({ ...saved, minutes: 30, updatedAt: end + 2 });
+});
+
+test('対象でない行や別の日で種類・長さを選んでも保存を変えない', () => {
+  for (const timer of [null, running, paused, finished, idle]) {
+    for (const row of [other, { ...target, day: '2026-12-08' }]) {
+      expect(changeTimerMode(timer, row, 'stopwatch', end)).toBe(timer);
+      expect(selectTimerLength(timer, row, 15, end)).toBe(timer);
+    }
+  }
 });
 
 test('別項目のスタートは動作中・一時停止だけ確認し、新しい対象と期限を保存する', () => {

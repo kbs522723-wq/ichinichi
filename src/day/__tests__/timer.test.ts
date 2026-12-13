@@ -1,4 +1,4 @@
-import { pauseOrResume, reconcileTimer, startTimer, timerMs, timerText } from '../timer';
+import { pauseTimer, reconcileTimer, resumeTimer, startTimer, timerMs, timerText } from '../timer';
 
 const day = '2026-12-04';
 const now = 10_000_000;
@@ -12,10 +12,10 @@ test('カウントダウンの残り時間は終了時刻から出し、0未満�
 
 test('一時停止中の残り時間を保ち、再開の時刻から期限を作り直す', () => {
   const timer = startTimer(day, 'routine/ready', 15, 'countdown', now);
-  const paused = pauseOrResume(timer, now + 90_000);
+  const paused = pauseTimer(timer, now + 90_000);
   expect(paused).toMatchObject({ status: 'paused', remainingMs: 810_000 });
   expect(timerMs(paused, now + 920_000, 15)).toBe(810_000);
-  expect(pauseOrResume(paused, now + 920_000)).toMatchObject({ status: 'running', endsAt: now + 1_730_000 });
+  expect(resumeTimer(paused, now + 920_000)).toMatchObject({ status: 'running', endsAt: now + 1_730_000 });
 });
 
 test('期限を過ぎたタイマーは終了を残し、古いストップウォッチは待機に戻る', () => {

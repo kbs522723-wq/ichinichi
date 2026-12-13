@@ -9,7 +9,7 @@ import {
 import { dateLabel, localDate, offsetDay, weekdays } from '../dates';
 import { type DayData, type RoutineVersion, type Timer, recordKey } from '../model';
 import { sampleEvents, starterData } from '../sample';
-import { startTimer } from '../timer';
+import { pauseTimer, startTimer } from '../timer';
 import { buildTimeline, dayItemRowId, routineRecord } from '../timeline';
 
 jest.mock('react-native', () => ({
@@ -139,6 +139,21 @@ test('本人を付け替え、本人の印を外す操作では本人がいな�
 });
 
 const itemFields = { title: '試しの項目', kind: 'routine', time: { mode: 'exact', minute: 425 }, timer: 10 } as const;
+
+test('対象の題名・時刻・メモをその日だけ変えても終了が残る', () => {
+  const data = addDayItem(starterData(today), today, 'book', itemFields);
+  const row = routinesOn(data, today)[0];
+  const change = { title: '夕方の支度', time: { mode: 'band', band: '夜' }, note: '本を用意する' } as const;
+  const finished = { day: today, rowId: row.id, minutes: 10, mode: 'countdown', status: 'finished', updatedAt: 100 } as const;
+  const routine = changeRoutineForDay({ ...data, timer: finished }, today, row, change);
+  expect(routine.records[recordKey(today, row.routineId)].change).toEqual(change);
+  expect(routine.timer).toBe(finished);
+
+  const itemTimer = { ...finished, rowId: dayItemRowId('book') };
+  const item = editDayItem({ ...data, timer: itemTimer }, today, 'book', { ...itemFields, ...change });
+  expect(item.dayItems.book).toMatchObject(change);
+  expect(item.timer).toBe(itemTimer);
+});
 
 test('選んだ日の末尾にだけ追加し、他の日に登録した項目とも番号が重ならない', () => {
   const data = [yesterday, today, tomorrow, today].reduce((previous, day, index) =>
@@ -443,6 +458,86 @@ describe('日画面のシート', () => {
   beforeAll(() => { harness = createDayScreenHarness(); }, 60_000);
   afterAll(() => harness?.dispose());
 
+  test.each(['一時停止', '再開'])('「%s」を保存前に2回押しても、2回目は状態も期限も変えない', async label => {
+    const start = 1000;
+    const running = startTimer(today, dayItemRowId('book'), 10, 'countdown', start);
+    const timer = label === '一時停止' ? running : pauseTimer(running, start + 100);
+    const data = addDayItem({ ...starterData(today), timer }, today, 'book', itemFields);
+    const waiting: (() => void)[] = [];
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start + 200);
+    try {
+      await harness.run(data, async ({ press, getSaved }) => {
+        await press(label);
+        await press(label);
+        expect(waiting).toHaveLength(2);
+        clock.mockReturnValue(start + 500);
+        await act(async () => waiting[0]());
+        const first = getSaved();
+        expect(first.timer).toMatchObject(label === '一時停止'
+          ? { status: 'paused', remainingMs: 599_500, updatedAt: start + 500 }
+          : { status: 'running', endsAt: start + 600_400, updatedAt: start + 500 });
+        clock.mockReturnValue(start + 800);
+        await act(async () => waiting[1]());
+        expect(getSaved()).toBe(first);
+      }, { beforeSave: () => new Promise<void>(resolve => waiting.push(resolve)) });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('一時停止の書き込みを待つ間に期限に達したら終了を保存する', async () => {
+    const deadline = 601_000;
+    const timer = startTimer(today, dayItemRowId('book'), 10, 'countdown', deadline - 600_000);
+    const data = addDayItem({ ...starterData(today), timer }, today, 'book', itemFields);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(deadline - 1);
+    try {
+      await harness.run(data, async ({ press, getSaved }) => {
+        await press('一時停止');
+        expect(getSaved().timer).toMatchObject({ status: 'finished', updatedAt: deadline });
+      }, { beforeSave: async () => { clock.mockReturnValue(deadline); } });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('終了したタイマーをやり直すと知らせが消え、残りと横棒が最初の長さに戻る', async () => {
+    const timer = { day: today, rowId: dayItemRowId('book'), minutes: 30, mode: 'countdown', status: 'finished', updatedAt: 100 } as const;
+    const data = addDayItem({ ...starterData(today), routines: [], timer }, today, 'book', itemFields);
+    const progress = jest.spyOn(jest.requireMock<typeof import('../motion')>('../motion'), 'Progress');
+    try {
+      await harness.run(data, async ({ press, container, getSaved }) => {
+        const readout = () => container.querySelector('[data-testid="timer-readout"]')?.textContent;
+        expect(readout()).toBe('00:00');
+        expect(progress.mock.lastCall?.[0].fraction).toBe(0);
+        await press('やり直し');
+        expect(getSaved().timer).toMatchObject({ status: 'idle', minutes: 30 });
+        expect(container.textContent).not.toContain('のタイマーが終了しました');
+        expect(readout()).toBe('30:00');
+        expect(progress.mock.lastCall?.[0].fraction).toBe(1);
+      });
+    } finally {
+      progress.mockRestore();
+    }
+  });
+
+  test.each(['閉じる', 'スタート'])('別の日の終了の知らせは「%s」で消え、書き込み時の時刻が残る', async label => {
+    const timer = { day: yesterday, rowId: 'routine/curtains', minutes: 10, mode: 'countdown', status: 'finished', updatedAt: 100 } as const;
+    const data = addDayItem({ ...starterData(today), routines: [], timer }, today, 'book', itemFields);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(200);
+    try {
+      await harness.run(data, async ({ press, container, getSaved }) => {
+        expect(container.textContent).toContain('のタイマーが終了しました');
+        await press(label);
+        expect(container.textContent).not.toContain('のタイマーが終了しました');
+        expect(getSaved().timer).toEqual(label === '閉じる'
+          ? { ...timer, status: 'idle', updatedAt: 300 }
+          : startTimer(today, dayItemRowId('book'), 10, 'countdown', 300));
+      }, { beforeSave: async () => { clock.mockReturnValue(300); } });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test('未決定時は許可を求め、拒否後は予定欄と割り当て欄からiPhoneの設定を開ける', async () => {
     const { Linking } = jest.requireMock('react-native') as { Linking: { openSettings: jest.Mock } };
     const denied: CalendarList = { status: 'denied', calendars: [] };
@@ -631,7 +726,7 @@ function createDayScreenHarness() {
             setCalendars(result);
             return result;
           },
-          now: Date.now(), setError: jest.fn(),
+          now: Date.now(), error: '', setError: jest.fn(),
           update: async (change: (previous: DayData) => DayData) => {
             const latest = await options.beforeSave?.(saved);
             saved = change(latest ?? saved);

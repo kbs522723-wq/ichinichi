@@ -8,26 +8,32 @@ import { timerMs, timerText } from './timer';
 
 const lengths: Minutes[] = [10, 15, 20, 30];
 
-export function TimerControl({ defaultMinutes, timer: savedTimer, now, reduce, onStart, onPause, onReset }: {
+export function TimerControl({ defaultMinutes, timer, now, reduce, onStart, onPause, onResume, onReset, onChangeMode, onSelectLength }: {
   defaultMinutes: Minutes; timer: Timer | null; now: number; reduce: boolean;
-  onStart: (minutes: Minutes, mode: Timer['mode']) => void; onPause: () => void; onReset: () => void;
+  onStart: (minutes: Minutes, mode: Timer['mode']) => void; onPause: () => void; onResume: () => void; onReset: () => void;
+  onChangeMode: (mode: Timer['mode']) => void; onSelectLength: (minutes: Minutes) => void;
 }) {
-  const timer = savedTimer?.status === 'idle' ? null : savedTimer;
-  const [length, setLength] = useState(defaultMinutes);
-  const [mode, setMode] = useState<Timer['mode']>('countdown');
-  const minutes = timer?.minutes ?? length;
-  const stopwatch = (timer?.mode ?? mode) === 'stopwatch';
+  const [localMinutes, setLocalMinutes] = useState(defaultMinutes);
+  const [localMode, setLocalMode] = useState<Timer['mode']>();
+  const activeTimer = timer?.status === 'idle' ? null : timer;
+  const minutes = timer?.minutes ?? localMinutes;
+  const mode = activeTimer?.mode ?? localMode ?? timer?.mode ?? 'countdown';
+  const stopwatch = mode === 'stopwatch';
   const busy = timer?.status === 'running' || timer?.status === 'paused';
-  const ms = stopwatch && !timer ? 0 : timerMs(timer, now, minutes);
+  const ms = stopwatch && !activeTimer ? 0 : timerMs(activeTimer, now, minutes);
   const controls = { reduce };
 
   function switchMode(next: Timer['mode']) {
-    if ((timer?.mode ?? mode) === next) return;
-    setMode(next);
-    if (timer) {
-      setLength(timer.minutes);
-      onReset();
-    }
+    if (mode === next) return;
+    if (activeTimer) {
+      setLocalMode(undefined);
+      onChangeMode(next);
+    } else setLocalMode(next);
+  }
+
+  function selectLength(next: Minutes) {
+    if (timer) onSelectLength(next);
+    else setLocalMinutes(next);
   }
 
   return (
@@ -45,10 +51,8 @@ export function TimerControl({ defaultMinutes, timer: savedTimer, now, reduce, o
       {!stopwatch && (
         <View style={styles.wrap}>
           {lengths.map(option => (
-            <Button key={option} {...controls} label={`${option}分`} selected={minutes === option} disabled={busy} onPress={() => {
-              setLength(option);
-              if (timer?.status === 'finished') onReset();
-            }} />
+            <Button key={option} {...controls} label={`${option}分`} selected={minutes === option} disabled={busy}
+              onPress={() => selectLength(option)} />
           ))}
         </View>
       )}
@@ -56,15 +60,12 @@ export function TimerControl({ defaultMinutes, timer: savedTimer, now, reduce, o
         <Text testID="timer-readout" style={styles.timerReadout}>{timerText(ms, stopwatch)}</Text>
         {timer?.status === 'finished' && <Text style={styles.tag}>終了</Text>}
         <View style={styles.wrap}>
-          {!busy && <Button {...controls} primary label="スタート" onPress={() => onStart(minutes, stopwatch ? 'stopwatch' : 'countdown')} />}
+          {!busy && <Button {...controls} primary label="スタート" onPress={() => onStart(minutes, mode)} />}
           {!stopwatch && busy && (
-            <Button {...controls} primary label={timer.status === 'paused' ? '再開' : '一時停止'} onPress={onPause} />
+            <Button {...controls} primary label={timer.status === 'paused' ? '再開' : '一時停止'}
+              onPress={timer.status === 'paused' ? onResume : onPause} />
           )}
-          {timer && <Button {...controls} label="やり直し" onPress={() => {
-            setLength(timer.minutes);
-            setMode(timer.mode);
-            onReset();
-          }} />}
+          {activeTimer && <Button {...controls} label="やり直し" onPress={onReset} />}
         </View>
       </View>
       {!stopwatch && (

@@ -148,7 +148,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
   useEffect(() => {
     if (!timer || timer.status === 'finished' || timer.status === 'idle') return;
     setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 250);
+    const clock = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(clock);
   }, [timer]);
 

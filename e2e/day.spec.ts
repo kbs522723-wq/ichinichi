@@ -149,6 +149,129 @@ test('e. 10分を選んで開始するとタイマーが減る', async ({ page }
   await expect(timer(page).getByRole('button', { name: '一時停止' })).toBeVisible();
 });
 
+async function addTimerRow(page: Page) {
+  await page.getByRole('button', { name: '項目を足す', exact: true }).click();
+  const sheet = page.getByTestId('sheet-panel');
+  await sheet.getByRole('textbox', { name: '題名' }).fill('読書');
+  await sheet.getByRole('button', { name: '15分', exact: true }).click();
+  await sheet.getByRole('button', { name: '保存', exact: true }).click();
+  const row = timeline(page).getByTestId(/^row-day-item\//).filter({ hasText: '読書' });
+  await expect(row.getByTestId('timer-readout')).toHaveText('15:00');
+  return row;
+}
+
+test('一時停止中に別の行でスタートし、断ると保存が変わらず、了承すると新しい行が動く', async ({ page }) => {
+  await open(page);
+  const other = await addTimerRow(page);
+  const first = timer(page);
+  const length = first.getByRole('button', { name: '20分', exact: true });
+  await startCountdown(page);
+  await expect(length).toBeDisabled();
+  await first.getByRole('button', { name: '一時停止' }).click();
+  await expect(first.getByRole('button', { name: '再開' })).toBeVisible();
+  await expect(length).toBeDisabled();
+
+  const saved = () => page.evaluate(() => localStorage.getItem('ichinichi/v1'));
+  const before = await saved();
+  expect(before).not.toBeNull();
+  await other.getByRole('button', { name: '20分' }).click();
+  const start = other.getByRole('button', { name: 'スタート', exact: true });
+  const sheet = page.getByTestId('sheet-panel');
+  await start.click();
+  await sheet.getByRole('button', { name: '閉じる' }).click();
+  await expect(first.getByTestId('timer-readout')).toHaveText('09:30');
+  await expect(first.getByRole('button', { name: '再開' })).toBeVisible();
+  await expect(other.getByTestId('timer-readout')).toHaveText('20:00');
+  expect(await saved()).toBe(before);
+
+  await start.click();
+  await sheet.getByRole('button', { name: '切り替えてスタート' }).click();
+  await expect(other.getByRole('button', { name: '一時停止' })).toBeVisible();
+  await expect(first.getByRole('button', { name: 'スタート', exact: true })).toBeVisible();
+  await page.clock.setFixedTime(new Date(clock.getTime() + 31_000));
+  await expect(other.getByTestId('timer-readout')).toHaveText('19:59');
+});
+
+test('終了の知らせは別の日や別の行の選択でも残り、対象の行で選んだ長さは再読み込み後も残る', async ({ page }) => {
+  await open(page);
+  const other = await addTimerRow(page);
+  const row = timer(page);
+  const notice = page.getByRole('alert').filter({ hasText: '出かける支度のタイマーが終了しました' });
+  await startCountdown(page);
+  await page.clock.setFixedTime(new Date(clock.getTime() + 600_000));
+  await expect(row.getByText('終了', { exact: true })).toBeVisible();
+  await expect(notice).toBeVisible();
+  await other.getByRole('button', { name: '30分' }).click();
+  await other.getByRole('button', { name: 'ストップウォッチ' }).click();
+  await expect(notice).toBeVisible();
+  await date(page, 5).click();
+  await expect(page.getByTestId('selected-day')).toHaveText('12月5日（土）');
+  await expect(notice).toBeVisible();
+  await date(page, 4).click();
+  await expect(row.getByText('終了', { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: '20分' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(row.getByText('終了', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(row.getByRole('button', { name: '20分' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(row.getByTestId('timer-readout')).toHaveText('20:00');
+  await expect(row.getByRole('button', { name: 'スタート', exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test('対象行の種類は動作中に切り替えると保存し、待機中はスタートまで画面だけで切り替える', async ({ page }) => {
+  await open(page);
+  await startCountdown(page);
+  const row = timer(page);
+  const stopwatch = row.getByRole('button', { name: 'ストップウォッチ' });
+  const countdown = row.getByRole('button', { name: 'カウントダウン' });
+  await stopwatch.click();
+  await expect(row.getByRole('button', { name: 'スタート', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(stopwatch).toHaveAttribute('aria-pressed', 'true');
+  await expect(row.getByTestId('timer-readout')).toHaveText('00:00');
+  await countdown.click();
+  await expect(row.getByTestId('timer-readout')).toHaveText('10:00');
+  await row.getByRole('button', { name: '30分' }).click();
+  await expect(row.getByTestId('timer-readout')).toHaveText('30:00');
+  await page.reload();
+  await expect(stopwatch).toHaveAttribute('aria-pressed', 'true');
+  await countdown.click();
+  await expect(row.getByRole('button', { name: '30分' })).toHaveAttribute('aria-pressed', 'true');
+  await row.getByRole('button', { name: 'スタート', exact: true }).click();
+  await expect(row.getByRole('button', { name: '一時停止' })).toBeVisible();
+  await page.reload();
+  await expect(countdown).toHaveAttribute('aria-pressed', 'true');
+  await expect(row.getByRole('button', { name: '一時停止' })).toBeVisible();
+  await page.clock.setFixedTime(new Date(clock.getTime() + 30_000 + 15 * 60_000));
+  await expect(row.getByTestId('timer-readout')).toHaveText('15:00');
+  await row.getByRole('button', { name: 'やり直し' }).click();
+  await expect(row.getByTestId('timer-readout')).toHaveText('30:00');
+  await expect(row.getByRole('button', { name: 'スタート', exact: true })).toBeVisible();
+});
+
+test('残り表示は1秒ごとに保存した終了時刻から計算する', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install({ time: clock });
+  await page.goto('./', { waitUntil: 'domcontentloaded' });
+  await ready(page);
+  const start = clock.getTime() + 60_000;
+  await page.clock.pauseAt(new Date(start));
+  const row = timer(page);
+  const readout = row.getByTestId('timer-readout');
+  await row.getByRole('button', { name: '10分' }).click();
+  await row.getByRole('button', { name: 'スタート', exact: true }).click();
+  await expect(row.getByRole('button', { name: '一時停止' })).toBeVisible();
+  await expect(readout).toHaveText('10:00');
+
+  // 実時刻だけを2分進め、次の表示更新がいつ起きるかを確かめる。
+  await page.clock.setSystemTime(new Date(start + 120_000));
+  await page.clock.runFor(999);
+  expect(await readout.textContent()).toBe('10:00');
+  await page.clock.runFor(1);
+  await expect(readout).toHaveText('07:59');
+});
+
 test('f. 持ち物を1つチェックすると0/5から1/5になる', async ({ page }) => {
   await open(page);
   await checkBag(page);

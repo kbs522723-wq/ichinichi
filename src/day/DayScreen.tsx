@@ -19,7 +19,7 @@ import { EditDayItem, EditMeal, EditRoutine, RecipeContent, Sheet } from './shee
 import { palette, styles, wideScreen } from './styles';
 import { TimerControl } from './TimerControl';
 import { bagCount, buildTimeline, dayHasItems, routineRecord, type DayTimelineRow } from './timeline';
-import { needsTimerSwitchConfirmation, pauseOrResume, startTimer, stopTimer } from './timer';
+import { changeTimerMode, needsTimerSwitchConfirmation, pauseTimer, resumeTimer, selectTimerLength, startTimer, stopTimer } from './timer';
 import { useDayData } from './useDayData';
 
 type RoutineRow = Extract<TimelineRow, { kind: 'routine' }>;
@@ -86,8 +86,7 @@ export default function DayScreen() {
   }
 
   function toggle(row: CompletableRow) {
-    const at = Date.now();
-    void update(previous => toggleCompletion(previous, selected, row, at), true);
+    void update(previous => toggleCompletion(previous, selected, row, Date.now()), true);
   }
 
   async function changeRoutine(day: string, row: RoutineRow, change: DayChange, skipped?: boolean) {
@@ -121,9 +120,8 @@ export default function DayScreen() {
         } catch {
           setError('通知の許可を確認できませんでした');
         }
-        const at = Date.now();
         await update(previous => {
-          const timer = startTimer(selected, row.id, minutes, mode, at);
+          const timer = startTimer(selected, row.id, minutes, mode, Date.now());
           if (row.kind === 'dayItem') {
             const item = previous.dayItems[row.itemId];
             if (item?.day !== selected || !item.timer || item.completedAt !== undefined) return previous;
@@ -142,10 +140,12 @@ export default function DayScreen() {
     } else void launch();
   }
 
-  function updateTimer(row: TimerRow, pause: boolean) {
-    const at = Date.now();
-    void update(previous => previous.timer?.day === selected && previous.timer.rowId === row.id && previous.timer.status !== 'idle'
-      ? { ...previous, timer: pause ? pauseOrResume(previous.timer, at) : stopTimer(previous.timer, 'reset', at) } : previous);
+  function updateTimer(target: Pick<Timer, 'day' | 'rowId'>, change: (timer: Timer, at: number) => Timer | null) {
+    void update(previous => {
+      if (previous.timer?.day !== target.day || previous.timer.rowId !== target.rowId) return previous;
+      const timer = change(previous.timer, Date.now());
+      return timer === previous.timer ? previous : { ...previous, timer };
+    });
   }
 
   const waiting = !data || !state.ready || (!selectedEvents && !error);
@@ -224,7 +224,7 @@ export default function DayScreen() {
               )}
               {data.timer?.status === 'finished' && (
                 <Glass small style={[styles.spread, { paddingHorizontal: 14 }]}>
-                  <Text accessibilityRole="alert" style={[styles.bodyText, { flex: 1 }]}>{timerName}のタイマーが終了しました</Text>
+                  <Text accessibilityRole="alert" numberOfLines={1} adjustsFontSizeToFit style={[styles.bodyText, { flex: 1 }]}>{timerName}のタイマーが終了しました</Text>
                   <Button label="閉じる" reduce={reduce} onPress={() => void update(previous => previous.timer === data.timer
                     ? { ...previous, timer: stopTimer(previous.timer, 'dismiss', Date.now()) } : previous)} />
                 </Glass>
@@ -278,7 +278,8 @@ export default function DayScreen() {
                       const itemRow = row.kind === 'routine' || row.kind === 'dayItem' ? row : undefined;
                       const basis = 'basis' in row ? row.basis : undefined;
                       const time = row.time;
-                      const currentTimer = data.timer?.rowId === row.id && data.timer.day === selected ? data.timer : null;
+                      const target = { day: selected, rowId: row.id };
+                      const currentTimer = data.timer?.rowId === target.rowId && data.timer.day === target.day ? data.timer : null;
                       const person = row.kind === 'event' ? data.people.find(item => item.id === row.event.personId) : undefined;
                       function editRow() {
                         if (row.kind === 'meal') show({ kind: 'meal', meal: row.meal });
@@ -336,7 +337,10 @@ export default function DayScreen() {
                               {itemRow?.timer && !done && (
                                 <TimerControl key={itemRow.timer} defaultMinutes={itemRow.timer} timer={currentTimer} now={now} reduce={reduce}
                                   onStart={(minutes, mode) => askToStart(itemRow, minutes, mode)}
-                                  onPause={() => updateTimer(itemRow, true)} onReset={() => updateTimer(itemRow, false)} />
+                                  onChangeMode={mode => updateTimer(target, (timer, at) => changeTimerMode(timer, target, mode, at))}
+                                  onSelectLength={minutes => updateTimer(target, (timer, at) => selectTimerLength(timer, target, minutes, at))}
+                                  onPause={() => updateTimer(target, pauseTimer)} onResume={() => updateTimer(target, resumeTimer)}
+                                  onReset={() => updateTimer(target, (timer, at) => stopTimer(timer, 'reset', at))} />
                               )}
                               {row.kind === 'bag' && (
                                 <View style={styles.detail}>
