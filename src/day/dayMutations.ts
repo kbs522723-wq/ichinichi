@@ -94,6 +94,38 @@ export function changeRoutineForDay(data: DayData, day: string, row: Extract<Day
   return { ...data, timer, records: { ...data.records, [recordKey(day, row.routineId)]: record } };
 }
 
+export function nextBagItemId(data: DayData): string {
+  return nextId('bag', data.bagItems);
+}
+
+export function addBagItem(data: DayData, id: string, name: string): DayData {
+  const title = name.trim();
+  if (!title || data.bagItems.some(item => item.id === id)) return data;
+  const item = { id, title, order: nextOrder(data.bagItems), sample: false };
+  return { ...data, bagItems: [...data.bagItems, item] };
+}
+
+export function removeBagItem(data: DayData, id: string): DayData {
+  const bagItems = data.bagItems.filter(item => item.id !== id);
+  return bagItems.length === data.bagItems.length ? data : { ...data, bagItems };
+}
+
+export function moveBagItem(data: DayData, id: string, direction: -1 | 1): DayData {
+  const items = [...data.bagItems].sort((a, b) => a.order - b.order);
+  const from = items.findIndex(item => item.id === id);
+  const to = from + direction;
+  if (from < 0 || !items[to]) return data;
+  [items[from], items[to]] = [items[to], items[from]];
+  return { ...data, bagItems: items.map((item, order) => ({ ...item, order })) };
+}
+
+export const bagLeadMinuteOptions = [0, 5, 10, 15, 20, 30, 45, 60] as const;
+
+export function setBagLeadMinutes(data: DayData, minutes: typeof bagLeadMinuteOptions[number]): DayData {
+  if (data.settings.bagLeadMinutes === minutes) return data;
+  return { ...data, settings: { ...data.settings, bagLeadMinutes: minutes } };
+}
+
 export function setBagSkipped(data: DayData, day: string, row: Extract<DayTimelineRow, { kind: 'bag' }>, skipped: boolean): DayData {
   const record = data.bags[day] ?? row.record;
   return { ...data, bags: { ...data.bags, [day]: { ...record, skipped } } };
@@ -108,7 +140,7 @@ export function changeBagEvent(data: DayData, day: string, eventId: string, even
   });
   const [chosen] = buildTimeline(day, data, matching).candidates;
   if (!chosen) return data;
-  return { ...data, bags: { ...data.bags, [day]: newBagRecord(day, chosen) } };
+  return { ...data, bags: { ...data.bags, [day]: newBagRecord(day, chosen, data.settings.bagLeadMinutes) } };
 }
 
 export function editDayItem(data: DayData, day: string, id: string, fields: DayItemFields): DayData {

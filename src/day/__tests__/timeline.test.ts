@@ -1,5 +1,5 @@
 import { localDate, offsetDay } from '../dates';
-import { addDayItem } from '../dayMutations';
+import { addBagItem, addDayItem, moveBagItem, removeBagItem, setBagLeadMinutes, setBagSkipped } from '../dayMutations';
 import { type CalendarEvent, type DayData, recordKey } from '../model';
 import { sampleEvents, starterData } from '../sample';
 import { startTimer } from '../timer';
@@ -125,6 +125,66 @@ test('予定が動くと相対時刻も動き、操作後は予定が消えて�
   };
   expect(buildTimeline(day, newData, []).rows.find(row => row.id === 'routine/getting-ready'))
     .toMatchObject({ time: exact(0), basis: 15 });
+});
+
+test.each([0, 10, 30] as const)('未操作の日は本人の最初の予定の%d分前に持ち物の確認を1件出す', minutes => {
+  const data = setBagLeadMinutes(starterData(day), minutes);
+  const events = sampleEvents(day, day);
+  const rows = buildTimeline(day, data, events).rows.filter(row => row.kind === 'bag');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ time: exact(570 - minutes), basis: 570, items: data.bagItems });
+  expect(buildTimeline(day, data, events.filter(event => event.personId !== 'self')).rows.some(row => row.kind === 'bag')).toBe(false);
+});
+
+test('持ち物の確認が前日にかかるときは当日の0時に出す', () => {
+  const event = { ...sampleEvents(day, day)[0], start: stamp(day, 0, 5), end: stamp(day, 1) };
+  const data = setBagLeadMinutes(starterData(day), 30);
+  expect(buildTimeline(day, data, [event]).rows.find(row => row.kind === 'bag')?.time).toEqual(exact(0));
+});
+
+test('チェックを始めた日は設定で分数・品物・順番を変えても時刻・品物・件数を保つ', () => {
+  const data = starterData(day);
+  const events = sampleEvents(day, day);
+  const bag = buildTimeline(day, data, events).rows.find(row => row.kind === 'bag')!;
+  const checked = [bag.items[0].id];
+  const started = { ...data, bags: { [day]: { ...bag.record, items: bag.items, checked } } };
+  const removed = removeBagItem(started, checked[0]);
+  const added = addBagItem(removed, 'wallet', '財布');
+  const changed = setBagLeadMinutes(moveBagItem(added, 'wallet', -1), 30);
+  const saved = buildTimeline(day, changed, events).rows.find(row => row.kind === 'bag')!;
+  expect(saved.time).toEqual(exact(560));
+  expect(saved.items).toEqual(data.bagItems);
+  expect(bagCount(saved.items, saved.record.checked)).toBe(1);
+  const tomorrow = offsetDay(day, 1);
+  const next = buildTimeline(tomorrow, changed, sampleEvents(tomorrow, day)).rows.find(row => row.kind === 'bag')!;
+  expect(next).toMatchObject({ time: exact(630), items: changed.bagItems, record: { checked: [] } });
+});
+
+test('品物を全部消すと未操作の日は行が消え、出さないにした日は休みにした項目から戻せる', () => {
+  const data = starterData(day);
+  const events = sampleEvents(day, day);
+  const bag = buildTimeline(day, data, events).rows.find(row => row.kind === 'bag')!;
+  const hidden = setBagSkipped(data, day, bag, true);
+  const empty = data.bagItems.reduce((previous, item) => removeBagItem(previous, item.id), hidden);
+  const tomorrow = offsetDay(day, 1);
+  const untouched = buildTimeline(tomorrow, empty, sampleEvents(tomorrow, day));
+  expect([...untouched.rows, ...untouched.skipped].some(row => row.kind === 'bag')).toBe(false);
+  const timeline = buildTimeline(day, empty, events);
+  expect(timeline.rows.some(row => row.kind === 'bag')).toBe(false);
+  const skipped = timeline.skipped.find(row => row.kind === 'bag')!;
+  expect(skipped.items).toEqual([]);
+  const restored = setBagSkipped(empty, day, skipped, false);
+  expect(restored.bags[day]).toEqual({ ...bag.record, skipped: false });
+  const after = buildTimeline(day, restored, events);
+  expect([...after.rows, ...after.skipped].some(row => row.kind === 'bag')).toBe(false);
+});
+
+test('始めた時点の品物が0件なら、設定に品物があっても行を出さない', () => {
+  const data = starterData(day);
+  const events = sampleEvents(day, day);
+  const bag = buildTimeline(day, data, events).rows.find(row => row.kind === 'bag')!;
+  const saved = { ...data, bags: { [day]: { ...bag.record, items: [] } } };
+  expect(buildTimeline(day, saved, events).rows.some(row => row.kind === 'bag')).toBe(false);
 });
 
 test('持ち物の件数は品物の写しを使い、基準の予定が消えても表示を保つ', () => {

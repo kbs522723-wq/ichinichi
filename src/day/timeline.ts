@@ -31,7 +31,6 @@ export function getTimerName(data: DayData | null): string {
 }
 
 const eventMinute = (event: CalendarEvent) => minuteOfDay(new Date(event.start));
-const bagLeadMinutes = 10;
 const mealSlots: MealSlot[] = ['朝食', '昼食', '夕食'];
 
 export function eventsOnDay(day: string, events: CalendarEvent[]) {
@@ -88,7 +87,7 @@ export function buildTimeline(day: string, data: DayData, events: CalendarEvent[
     });
   }
 
-  const bag = data.bags[day] ?? (first && newBagRecord(day, first));
+  const bag = data.bags[day] ?? (first && newBagRecord(day, first, data.settings.bagLeadMinutes));
   const items = [...(bag?.items ?? data.bagItems)].sort((a, b) => a.order - b.order);
   if (bag && (items.length || bag.skipped)) {
     const basis = candidates.find(event => event.id === bag.event.id);
@@ -136,7 +135,7 @@ export function routineRecord(data: DayData, day: string, row: Extract<TimelineR
   };
 }
 
-export function newBagRecord(day: string, event: CalendarEvent): BagRecord {
+export function newBagRecord(day: string, event: CalendarEvent, bagLeadMinutes: number): BagRecord {
   const minute = eventMinute(event);
   return { day, event: { id: event.id, title: event.title, minute }, fixedTime: exact(minute - bagLeadMinutes), checked: [] };
 }

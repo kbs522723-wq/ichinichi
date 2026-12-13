@@ -1,6 +1,7 @@
 import { act, createElement, type ReactNode, useState } from 'react';
 import { readEvents, type CalendarList, type ReadCalendarEvent } from '../calendarSource';
 import {
+  addBagItem, moveBagItem, removeBagItem, setBagLeadMinutes,
   addDayItem, addPerson, addRoutine, assignCalendar, changeBagEvent, changeRoutineForDay, editDayItem, editPerson, editRoutine,
   hasSampleItems, insertSamples, latestRoutineVersion, moveRoutine, newDayItemId, removeDayItem, removePerson, removeRoutine,
   removeSamples, setBagSkipped, timelineEntryOptions, toggleCompletion, unassignCalendar,
@@ -85,6 +86,28 @@ test('この日だけ休むと同じ日かつ同じ行のタイマーだけが�
   }
 });
 
+test('品物は名前の前後の空白を除いて末尾に足し、指定した番号で消す', () => {
+  const data = starterData(today);
+  const added = addBagItem(data, 'wallet', '　財布 ');
+  const wallet = { id: 'wallet', title: '財布', order: 5, sample: false };
+  expect(added.bagItems).toEqual([...data.bagItems, wallet]);
+  expect(addBagItem(added, 'wallet', '財布')).toBe(added);
+  expect(removeBagItem(added, 'wallet').bagItems).toEqual(data.bagItems);
+});
+
+test('品物は表示順で上へ・下へ動かし、端の移動と空の名前では変更しない', () => {
+  const a = { id: 'a', title: '鍵', order: 2, sample: true };
+  const b = { id: 'b', title: '財布', order: 7, sample: false };
+  const data = { ...starterData(today), bagItems: [b, a] };
+  expect(addBagItem(data, 'c', '　 ')).toBe(data);
+  expect(moveBagItem(data, 'a', -1)).toBe(data);
+  expect(moveBagItem(data, 'b', 1)).toBe(data);
+  const up = moveBagItem(data, 'b', -1);
+  expect(up.bagItems).toEqual([{ ...b, order: 0 }, { ...a, order: 1 }]);
+  expect(moveBagItem(up, 'b', 1).bagItems).toEqual([{ ...a, order: 0 }, { ...b, order: 1 }]);
+  expect(data.bagItems.map(item => item.order)).toEqual([7, 2]);
+});
+
 test('持ち物の非表示と復元はシートを開いた日の記録だけを変え、最新のチェックも保つ', () => {
   const data = starterData(today);
   const row = buildTimeline(tomorrow, data, [outing(tomorrow, 14)]).rows.find(row => row.kind === 'bag')!;
@@ -94,6 +117,22 @@ test('持ち物の非表示と復元はシートを開いた日の記録だけ�
   const restored = setBagSkipped({ ...hidden, bags: { ...hidden.bags, [tomorrow]: latest } }, tomorrow, row, false);
   expect(restored.bags[tomorrow]).toEqual({ ...latest, skipped: false });
   expect(restored.bags[today]).toBe(data.bags[today]);
+});
+
+test('付け替えはそのときの設定で時刻を写し、品物の写し・チェック・完了を外す', () => {
+  const data = starterData(today);
+  const events = sampleEvents(today, today);
+  const bag = buildTimeline(today, data, events).rows.find(row => row.kind === 'bag')!;
+  const record = { ...bag.record, items: bag.items, checked: bag.items.map(item => item.id), completedAt: 100 };
+  const before = setBagLeadMinutes({ ...data, bags: { [today]: record } }, 30);
+  const market = events.find(event => event.title === '青空市へ行く')!;
+  const changed = changeBagEvent(before, today, market.id, events);
+  expect(changed.bags[today]).toEqual({
+    day: today, event: { id: market.id, title: market.title, minute: 870 },
+    fixedTime: { mode: 'exact', minute: 840 }, checked: [],
+  });
+  expect(buildTimeline(today, setBagLeadMinutes(changed, 0), events).rows.find(row => row.kind === 'bag'))
+    .toMatchObject({ time: { mode: 'exact', minute: 840 }, items: data.bagItems });
 });
 
 test('持ち物の付け替えは再読した開始時刻を使い、保存時に本人の予定から外れていたら書かない', () => {
@@ -349,7 +388,7 @@ test('見本の再登録は重複せず、削除しても記録のある繰り�
   const sample = added.routines.find(item => item.sample && item.endsOn === undefined)!;
   const own = addRoutine(added, yesterday, { ...fields, title: '窓を開ける' });
   const personalItem = { id: 'wallet', title: '財布', order: 5, sample: false };
-  const withPersonalItem = { ...own, bagItems: [...own.bagItems, personalItem] };
+  const withPersonalItem = addBagItem(own, personalItem.id, personalItem.title);
   const done = complete(withPersonalItem, today, sample.id);
   const events = sampleEvents(today, today);
   const bag = buildTimeline(today, done, events).rows.find(row => row.kind === 'bag')!;

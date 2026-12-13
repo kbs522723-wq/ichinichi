@@ -65,6 +65,14 @@ async function checkBag(page: Page) {
   await expect(bag(page).getByTestId('bag-count')).toHaveText('1/5');
 }
 
+async function openBagSettings(page: Page) {
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.getByTestId('sheet-panel');
+  await panel.getByRole('button', { name: '持ち物', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '持ち物の確認を何分前に出すか' })).toBeVisible();
+  return panel;
+}
+
 async function openRecipe(page: Page) {
   await page.getByRole('button', { name: 'レシピを見る' }).click();
   await expect(page.getByRole('heading', { name: 'レシピ', exact: true })).toBeVisible();
@@ -277,6 +285,59 @@ test('f. 持ち物を1つチェックすると0/5から1/5になる', async ({ p
   await checkBag(page);
 });
 
+test('設定で足した品物を上へ動かすと、時系列にも同じ順で並ぶ', async ({ page }) => {
+  await open(page);
+  const panel = await openBagSettings(page);
+  const rows = panel.getByTestId('bag-settings-item');
+  const add = panel.getByRole('button', { name: '足す', exact: true });
+  const name = panel.getByRole('textbox', { name: '品物の名前' });
+  await expect(add).toBeDisabled();
+  await name.fill('　 ');
+  await expect(add).toBeDisabled();
+  await name.fill(' 財布 ');
+  await add.click();
+  await expect(rows.last().getByText('財布', { exact: true })).toBeVisible();
+  await expect(name).toHaveValue('');
+  await expect(rows.first().getByRole('button', { name: '上へ' })).toBeDisabled();
+  await expect(rows.last().getByRole('button', { name: '下へ' })).toBeDisabled();
+  await rows.last().getByRole('button', { name: '上へ' }).click();
+  await expect(rows.nth(4).getByText('財布', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await page.reload();
+  await expect(bag(page).getByRole('checkbox')).toHaveText(['鍵', '定期券', '折りたたみ傘', 'ハンカチ', '財布', 'イヤホン']);
+});
+
+test('何分前を20分に変えると、未操作の日は9時30分の予定の前に9時10分で出る', async ({ page }) => {
+  await open(page);
+  await expect(bag(page).getByText('09:20', { exact: true })).toBeVisible();
+  const panel = await openBagSettings(page);
+  await expect(panel.getByRole('button', { name: /^\d+分$/ })).toHaveText([
+    '0分', '5分', '10分', '15分', '20分', '30分', '45分', '60分',
+  ]);
+  await panel.getByRole('button', { name: '20分', exact: true }).click();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await expect(bag(page).getByText('09:10', { exact: true })).toBeVisible();
+  await expect(bag(page).getByText('09:30の予定の前に')).toBeVisible();
+});
+
+test('1つチェックした日は、設定でその品物を消しても1/5と元の時刻が残る', async ({ page }) => {
+  await open(page);
+  await checkBag(page);
+  const panel = await openBagSettings(page);
+  const key = panel.getByTestId('bag-settings-item').filter({ hasText: '鍵' });
+  await key.getByRole('button', { name: '消す' }).click();
+  await expect(key).toHaveCount(0);
+  await panel.getByRole('button', { name: '30分', exact: true }).click();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await page.reload();
+  await expect(bag(page).getByTestId('bag-count')).toHaveText('1/5');
+  await expect(bag(page).getByRole('checkbox', { name: '鍵', exact: true })).toBeChecked();
+  await expect(bag(page).getByText('09:20', { exact: true })).toBeVisible();
+  await selectTomorrow(page);
+  await expect(bag(page).getByTestId('bag-count')).toHaveText('0/4');
+  await expect(bag(page).getByText('10:30', { exact: true })).toBeVisible();
+});
+
 test('g. レシピのシートを開いて閉じる', async ({ page }) => {
   await open(page);
   await openRecipe(page);
@@ -449,6 +510,7 @@ const allowedText = new Set([
   'ごろ', '約5分', 'タイマーつき', '外出の前に', '日だけ変更', '朝食', '昼食', '夕食',
   'りんごのオートミール', 'きのこのおにぎり', 'さばのレモン焼き＋焼きじゃがいも', '豆腐のそぼろ丼',
   '調理スタート', '持ち物の確認', '絶対に持っていくもの', '0/5', '1/5', '鍵', '定期券', '折りたたみ傘', 'ハンカチ', 'イヤホン',
+  '持ち物', '上へ', '下へ', '消す', '品物の名前', '足す', '持ち物の確認を何分前に出すか', '0分', '5分', '45分', '60分', '戻る',
   'カウントダウン', 'ストップウォッチ', '10分', '15分', '20分', '30分', 'スタート', '一時停止', '再開', 'やり直し',
   'レシピを見る', 'レシピ', '閉じる', '調理時間 約25分', '材料', '作り方', 'さば', 'じゃがいも', 'レモン', 'オリーブ油',
   '2切れ', '2個', '1/2個', '大さじ1', 'じゃがいもを薄く切り、油を引いたフライパンで両面を焼く。',
@@ -490,6 +552,9 @@ test('i. 表示文言は機能ラベルと見本データの許可一覧に収�
   await open(page);
   await ready(page);
   await verifyCopy(page);
+  const panel = await openBagSettings(page);
+  await verifyCopy(page);
+  await panel.getByRole('button', { name: '閉じる' }).click();
   await openRecipe(page);
   await verifyCopy(page);
   await closeRecipe(page);

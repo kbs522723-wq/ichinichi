@@ -3,6 +3,7 @@ import { Linking, StyleSheet, Text, View } from 'react-native';
 import { missingCalendarAssignments } from './calendarAssignments';
 import type { CalendarList } from './calendarSource';
 import {
+  addBagItem, bagLeadMinuteOptions, moveBagItem, nextBagItemId, removeBagItem, setBagLeadMinutes,
   addPerson, addRoutine, assignCalendar, editPerson, editRoutine, hasSampleItems, insertSamples, latestRoutineVersion,
   moveRoutine, reassignCalendar, removePerson, removeRoutine, removeSamples, setMealSlot, unassignCalendar,
 } from './dayMutations';
@@ -15,6 +16,7 @@ import { palette, styles } from './styles';
 const sections = {
   people: '家族',
   routines: '繰り返しの項目',
+  bagItems: '持ち物',
   mealSlots: '食事の枠',
   samples: '見本',
   calendars: 'カレンダーの割り当て',
@@ -143,6 +145,7 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
             if (id) void save((previous, date) => removeRoutine(previous, date, id), () => open({ kind: 'routines' }));
           }} />
       )}
+      {page.kind === 'bagItems' && <BagSettings data={data} busy={busy} reduce={reduce} save={save} />}
       {page.kind === 'mealSlots' && (
         <View>
           {(Object.keys(data.settings.mealSlots) as MealSlot[]).map(slot => {
@@ -173,6 +176,48 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
       )}
       {error !== '' && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
     </Sheet>
+  );
+}
+
+function BagSettings({ data, busy, reduce, save }: {
+  data: DayData; busy: boolean; reduce: boolean; save: Save;
+}) {
+  const [name, setName] = useState('');
+  const items = [...data.bagItems].sort((a, b) => a.order - b.order);
+  return (
+    <>
+      {items.map((item, index) => (
+        <View key={item.id} testID="bag-settings-item" style={[styles.field, layout.divider]}>
+          <Text style={styles.rowTitle}>{item.title}</Text>
+          <View style={styles.wrap}>
+            <Button label="上へ" reduce={reduce} disabled={busy || index === 0}
+              onPress={() => void save(previous => moveBagItem(previous, item.id, -1))} />
+            <Button label="下へ" reduce={reduce} disabled={busy || index === items.length - 1}
+              onPress={() => void save(previous => moveBagItem(previous, item.id, 1))} />
+            <Button label="消す" reduce={reduce} disabled={busy}
+              onPress={() => void save(previous => removeBagItem(previous, item.id))} />
+          </View>
+        </View>
+      ))}
+      <View style={styles.field}>
+        <Field label="品物の名前" value={name} onChange={setName} />
+        <View style={styles.wrap}>
+          <Button label="足す" primary reduce={reduce} disabled={busy || !name.trim()}
+            onPress={() => void save(previous => addBagItem(previous, nextBagItemId(previous), name),
+              () => setName(current => current === name ? '' : current))} />
+        </View>
+      </View>
+      <View style={styles.field}>
+        <Text accessibilityRole="header" style={styles.fieldLabel}>持ち物の確認を何分前に出すか</Text>
+        <View style={styles.wrap}>
+          {bagLeadMinuteOptions.map(minutes => (
+            <Button key={minutes} label={`${minutes}分`} reduce={reduce} disabled={busy}
+              selected={data.settings.bagLeadMinutes === minutes}
+              onPress={() => void save(previous => setBagLeadMinutes(previous, minutes))} />
+          ))}
+        </View>
+      </View>
+    </>
   );
 }
 
