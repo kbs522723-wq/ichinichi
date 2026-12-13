@@ -261,16 +261,23 @@ test('対象行の種類は動作中に切り替えると保存し、待機中�
 test('残り表示は1秒ごとに保存した終了時刻から計算する', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.install({ time: clock });
+  // 読み込み中のタイマーと pauseAt が競合しないよう、空のページで時計を止める。
+  await page.clock.pauseAt(new Date(clock.getTime() + 60_000));
   await page.goto('./', { waitUntil: 'domcontentloaded' });
-  await ready(page);
-  const start = clock.getTime() + 60_000;
-  await page.clock.pauseAt(new Date(start));
+  await expect.poll(async () => {
+    await page.clock.fastForward(1000);
+    return page.getByTestId('day-screen').isVisible();
+  }).toBe(true);
+
   const row = timer(page);
   const readout = row.getByTestId('timer-readout');
   await row.getByRole('button', { name: '10分' }).click();
+  const start = await page.evaluate(() => Date.now());
   await row.getByRole('button', { name: 'スタート', exact: true }).click();
   await expect(row.getByRole('button', { name: '一時停止' })).toBeVisible();
   await expect(readout).toHaveText('10:00');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('ichinichi/v1')!)?.timer?.endsAt))
+    .toBe(start + 10 * 60_000);
 
   // 実時刻だけを2分進め、次の表示更新がいつ起きるかを確かめる。
   await page.clock.setSystemTime(new Date(start + 120_000));
@@ -278,6 +285,8 @@ test('残り表示は1秒ごとに保存した終了時刻から計算する', a
   expect(await readout.textContent()).toBe('10:00');
   await page.clock.runFor(1);
   await expect(readout).toHaveText('07:59');
+  await page.clock.runFor(1000);
+  await expect(readout).toHaveText('07:58');
 });
 
 test('f. 持ち物を1つチェックすると0/5から1/5になる', async ({ page }) => {
