@@ -110,7 +110,8 @@ export function useDayData(today: string, selected: string, days: string[]) {
       setSchedule(next.schedule);
       if (events === null && showError) setCalendarError('予定を読み込めませんでした');
     }
-    const readingEvents = calendarStatus === 'denied' ? Promise.resolve([]) : readEvents(dates, assignmentList, today);
+    const readingEvents = calendarStatus === 'allowed' || calendarStatus === 'sample'
+      ? readEvents(dates, assignmentList, today) : Promise.resolve([]);
     void readingEvents.then(finish, () => finish(null));
     return () => { showError = false; };
   }, [assignmentList, calendarStatus, today]);

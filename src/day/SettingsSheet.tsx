@@ -1,9 +1,10 @@
 import { useRef, useState, type PropsWithChildren } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
+import { missingCalendarAssignments } from './calendarAssignments';
 import type { CalendarList } from './calendarSource';
 import {
-  addPerson, addRoutine, editPerson, editRoutine, hasSampleItems, insertSamples, latestRoutineVersion,
-  moveRoutine, removePerson, removeRoutine, removeSamples,
+  addPerson, addRoutine, assignCalendar, editPerson, editRoutine, hasSampleItems, insertSamples, latestRoutineVersion,
+  moveRoutine, reassignCalendar, removePerson, removeRoutine, removeSamples, unassignCalendar,
 } from './dayMutations';
 import { dayKey, formatTime, weekdays } from './dates';
 import type { DayData, Minutes, Person, RoutineTime, RoutineVersion } from './model';
@@ -283,47 +284,80 @@ function RoutineForm({ initial, reduce, busy, submit, remove }: {
   );
 }
 
+export function CalendarAccess({ status, refresh, reduce }: {
+  status: 'undetermined' | 'denied' | undefined; refresh: (request: boolean) => Promise<CalendarList | null>; reduce: boolean;
+}) {
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function open() {
+    setBusy(true);
+    setNotice('');
+    try {
+      if (status === 'denied') await Linking.openSettings();
+      else if (!await refresh(status === 'undetermined')) setNotice('カレンダーを読み込めませんでした');
+    } catch {
+      setNotice(status === 'denied' ? 'iPhoneの設定を開けませんでした' : 'カレンダーを読み込めませんでした');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const label = status === 'denied' ? 'iPhoneの設定を開く' : status === 'undetermined' ? 'カレンダーを読む' : 'カレンダーを再読み込み';
+  return (
+    <View style={styles.field}>
+      {status === 'denied' && <Text style={styles.sub}>カレンダーの読み取りが許可されていません</Text>}
+      <Button reduce={reduce} label={label} disabled={busy} onPress={() => void open()} />
+      {!!notice && <Text accessibilityRole="alert" style={styles.alert}>{notice}</Text>}
+    </View>
+  );
+}
+
 function CalendarAssignments({ data, calendars, refresh, reduce, save, busy }: {
   data: DayData; calendars: CalendarList | null; refresh: (request: boolean) => Promise<CalendarList | null>;
   reduce: boolean; save: Save; busy: boolean;
 }) {
-  const [notice, setNotice] = useState(false);
   if (calendars?.status === 'sample') return <Text style={styles.sub}>Web版では見本の予定を表示します</Text>;
   if (calendars?.status !== 'allowed') return (
-    <>
-      <Button reduce={reduce} label="カレンダーを読む" onPress={() => {
-        void refresh(true).then(value => setNotice(value?.status === 'denied'));
-      }} />
-      <Button reduce={reduce} label="iPhoneの設定を開く" onPress={() => void Linking.openSettings().catch(() => setNotice(true))} />
-      {notice && <Text style={styles.sub}>カレンダーのアクセス許可が必要です</Text>}
-    </>
+    <CalendarAccess key={calendars?.status} status={calendars?.status} refresh={refresh} reduce={reduce} />
   );
 
+  const missing = missingCalendarAssignments(data.assignments, calendars);
   return (
     <>
+      {missing.map(({ assignment, candidate }) => (
+        <View key={assignment.calendarId} style={styles.field}>
+          <Text style={styles.fieldLabel}>見つからないカレンダー</Text>
+          <Text style={styles.bodyText}>{assignment.name}（{data.people.find(person => person.id === assignment.personId)?.name}）</Text>
+          <View style={styles.wrap}>
+            {candidate && <Button reduce={reduce} label={`「${candidate.name}」に割り当て直す`} disabled={busy}
+              onPress={() => void save(previous => reassignCalendar(previous, assignment.calendarId, candidate.id, calendars))} />}
+            <Button reduce={reduce} label="割り当てを外す" disabled={busy}
+              onPress={() => void save(previous => unassignCalendar(previous, assignment.calendarId))} />
+          </View>
+        </View>
+      ))}
       {!calendars.calendars.length && <Text style={styles.sub}>カレンダーがありません</Text>}
       {calendars.calendars.map(calendar => {
         const assigned = data.assignments.find(item => item.calendarId === calendar.id)?.personId;
-        const assign = (personId?: string) => void save(previous => {
-          if (personId && !previous.people.some(person => person.id === personId)) return previous;
-          const assignments = previous.assignments.filter(item => item.calendarId !== calendar.id);
-          if (personId) assignments.push({ calendarId: calendar.id, name: calendar.name, personId });
-          return { ...previous, assignments };
-        });
         return (
           <View key={calendar.id} style={styles.field}>
             <Text style={styles.bodyText}>{calendar.name}</Text>
             <View style={styles.wrap}>
-              <Button reduce={reduce} label="未割り当て" selected={!assigned} disabled={busy} onPress={() => assign()} />
+              <Button reduce={reduce} label="未割り当て" selected={!assigned} disabled={busy}
+                onPress={() => void save(previous => unassignCalendar(previous, calendar.id))} />
               {data.people.map(person => (
                 <Button key={person.id} reduce={reduce} label={person.name} selected={assigned === person.id}
-                  disabled={busy} onPress={() => assign(person.id)} />
+                  disabled={busy} onPress={() => void save(previous => assignCalendar(previous, calendar, person.id))} />
               ))}
             </View>
           </View>
         );
       })}
-      <Text style={styles.sub}>Google カレンダーは iPhone の設定で同期を有効にし、Google 側の同期対象と標準カレンダーの表示を確認してください。</Text>
+      <View style={styles.field}>
+        <Text style={styles.fieldLabel}>Google カレンダーが一覧に出ないとき</Text>
+        <Text style={styles.sub}>1. iPhoneの「設定」で、Googleアカウントのカレンダーをオンにする。</Text>
+        <Text style={styles.sub}>2. 家族と共有しているカレンダーや追加で作ったカレンダーは、Googleの同期設定のページで選ぶ。</Text>
+        <Text style={styles.sub}>3. 標準のカレンダーアプリで、表示のチェックを確かめる。</Text>
+      </View>
     </>
   );
 }

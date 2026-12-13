@@ -3,26 +3,30 @@ import { PanResponder, ScrollView, Text, View, useWindowDimensions } from 'react
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Background } from './atmosphere';
-import { addDayItem, editDayItem, insertSamples, newDayItemId, removeDayItem, timelineEntryOptions, toggleCompletion, type CompletableRow } from './dayMutations';
+import { missingCalendarAssignments } from './calendarAssignments';
+import {
+  addDayItem, changeBagEvent, changeRoutineForDay, editDayItem, insertSamples, newDayItemId, removeDayItem,
+  setBagSkipped, timelineEntryOptions, toggleCompletion, type CompletableRow,
+} from './dayMutations';
 import { dateLabel, dateStripPage, dateStripRange, dayKey, formatTime, isInDateStrip, localDate, minuteOfDay, weekdays } from './dates';
 import { Glass } from './glass';
 import { type CalendarEvent, type DayChange, type DayData, type DayItem, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
 import { Button, CheckMark, Completion, DaySelection, EditButton, Enter, Skeleton, Tap, useLessMotion } from './motion';
 import { askForTimerNotifications } from './notifications';
 import { readEvents } from './calendarSource';
-import { SettingsSheet } from './SettingsSheet';
+import { CalendarAccess, SettingsSheet } from './SettingsSheet';
 import { EditDayItem, EditMeal, EditRoutine, RecipeContent, Sheet } from './sheets';
 import { palette, styles, wideScreen } from './styles';
 import { TimerControl } from './TimerControl';
-import { bagCount, buildTimeline, dayHasItems, newBagRecord, routineRecord, type DayTimelineRow } from './timeline';
+import { bagCount, buildTimeline, dayHasItems, routineRecord, type DayTimelineRow } from './timeline';
 import { pauseOrResume, startTimer } from './timer';
 import { useDayData } from './useDayData';
 
 type RoutineRow = Extract<TimelineRow, { kind: 'routine' }>;
 type BagRow = Extract<TimelineRow, { kind: 'bag' }>;
 type TimerRow = Extract<CompletableRow, { kind: 'routine' | 'dayItem' }>;
-type OpenSheet = { kind: 'routine'; row: RoutineRow } | { kind: 'bag'; row: BagRow } |
-  { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'settings'; initialSection?: 'routines' } |
+type OpenSheet = { kind: 'routine'; day: string; row: RoutineRow } | { kind: 'bag'; day: string; row: BagRow } |
+  { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'settings'; initialSection?: 'routines' | 'calendars' } |
   { kind: 'dayItem'; day: string; item?: DayItem } |
   { kind: 'timer'; start: () => void };
 
@@ -35,9 +39,7 @@ export default function DayScreen() {
   const [selection, setSelection] = useState<{ day: string; direction: -1 | 0 | 1 }>({ day: today, direction: 0 });
   const { day: selected, direction } = selection;
   const [week, setWeek] = useState(0);
-  const [openSheet, setSheet] = useState<OpenSheet | null>(null);
-  const [sheetError, setSheetError] = useState('');
-  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [openSheet, show] = useState<OpenSheet | null>(null);
   const startingTimer = useRef(false);
   const { width } = useWindowDimensions();
   const wide = width >= wideScreen;
@@ -64,22 +66,21 @@ export default function DayScreen() {
   const timeline = useMemo(() => data
     ? buildTimeline(selected, data, selectedEvents ?? []) : emptyTimeline(), [data, selected, selectedEvents]);
   const entries = data && timelineEntryOptions(data);
-  const close = () => setSheet(null);
-  function show(next: OpenSheet) {
-    setSheetError('');
-    setSheet(next);
-  }
+  const assignments = data?.assignments;
+  const missing = useMemo(() => assignments ? missingCalendarAssignments(assignments, calendars) : [], [assignments, calendars]);
+  const openAssignments = () => show({ kind: 'settings', initialSection: 'calendars' });
+  const close = () => show(null);
+  const closeAfterSave = () => show(open => open === sheet ? null : open);
 
   async function saveForSheet(change: (previous: DayData) => DayData) {
-    const started = sheet;
     const ok = await update(change);
-    if (ok) setSheet(open => open === started ? null : open);
+    if (ok) closeAfterSave();
     return ok;
   }
 
   function selectDay(day: string) {
     if (!isInDateStrip(day, range)) return;
-    setSheet(null);
+    close();
     setError('');
     setSelection(previous => day === previous.day ? previous : { day, direction: day < previous.day ? -1 : 1 });
   }
@@ -89,19 +90,9 @@ export default function DayScreen() {
     void update(previous => toggleCompletion(previous, selected, row, at), true);
   }
 
-  async function changeRoutine(row: RoutineRow, change: DayChange, skipped?: boolean) {
+  async function changeRoutine(day: string, row: RoutineRow, change: DayChange, skipped?: boolean) {
     if (!hasChange(change) && skipped === undefined) { close(); return true; }
-    return saveForSheet(previous => {
-      const key = recordKey(selected, row.routineId);
-      const current = routineRecord(previous, selected, row);
-      const timer = skipped && previous.timer?.day === selected && previous.timer.rowId === row.id ? null : previous.timer;
-      return {
-        ...previous, timer,
-        records: { ...previous.records, [key]: {
-          ...current, change: { ...current.change, ...change }, skipped: skipped ?? current.skipped,
-        } },
-      };
-    });
+    return saveForSheet(previous => changeRoutineForDay(previous, day, row, change, skipped));
   }
 
   function toggleItem(row: BagRow, id: string) {
@@ -116,29 +107,8 @@ export default function DayScreen() {
     }, true);
   }
 
-  function skipBag(row: BagRow, skipped: boolean) {
-    return saveForSheet(previous => ({
-      ...previous, bags: { ...previous.bags, [selected]: { ...(previous.bags[selected] ?? row.record), skipped } },
-    }));
-  }
-
-  async function changeBagEvent(event: CalendarEvent) {
-    if (!data) return;
-    setSheetError('');
-    setCalendarBusy(true);
-    try {
-      const events = await readEvents([selected], data.assignments, today);
-      const chosen = buildTimeline(selected, data, events).candidates.find(item => item.id === event.id);
-      if (!chosen) { setSheetError('予定が見つかりません'); return; }
-      const ok = await saveForSheet(previous => ({
-        ...previous, bags: { ...previous.bags, [selected]: newBagRecord(selected, chosen) },
-      }));
-      if (!ok) setSheetError('変更を保存できませんでした');
-    } catch {
-      setSheetError('予定を読み込めませんでした');
-    } finally {
-      setCalendarBusy(false);
-    }
+  function skipBag(day: string, row: BagRow, skipped: boolean) {
+    return saveForSheet(previous => setBagSkipped(previous, day, row, skipped));
   }
 
   function askToStart(row: TimerRow, minutes: Minutes, mode: Timer['mode']) {
@@ -197,7 +167,7 @@ export default function DayScreen() {
               <Text accessibilityRole="header" style={styles.title}>1日の流れ</Text>
               <Text accessibilityRole="alert" style={styles.alert}>{loadMessage}</Text>
               {loadError !== 'newer-version' && <Button reduce={reduce} label="再読み込み" onPress={() => {
-                setSheet(null);
+                close();
                 state.retry();
               }} />}
             </View>
@@ -284,10 +254,19 @@ export default function DayScreen() {
                         </Enter>
                       );
                     })}
-                    {!timeline.cards.length && (
-                      <Text style={styles.sub}>{calendars?.status === 'denied' ? 'カレンダーのアクセス許可が必要です'
-                        : calendars?.status === 'allowed' && !data.assignments.length ? 'カレンダーが未割り当てです' : '予定なし'}</Text>
-                    )}
+                    {calendars?.status !== 'allowed' && calendars?.status !== 'sample' ? (
+                      <CalendarAccess key={calendars?.status} status={calendars?.status} refresh={state.refreshCalendars} reduce={reduce} />
+                    ) : calendars.status === 'allowed' && !data.assignments.length ? (
+                      <View style={styles.field}>
+                        <Text style={styles.sub}>カレンダーが未割り当てです</Text>
+                        <Button label="カレンダーを割り当てる" reduce={reduce} onPress={openAssignments} />
+                      </View>
+                    ) : missing.length ? (
+                      <View style={styles.field}>
+                        <Text style={styles.sub}>割り当てたカレンダーが見つかりません</Text>
+                        <Button label="設定で確かめる" reduce={reduce} onPress={openAssignments} />
+                      </View>
+                    ) : !timeline.cards.length && <Text style={styles.sub}>予定なし</Text>}
                   </View>
                 </View>
                 <View style={styles.timeline}>
@@ -303,7 +282,7 @@ export default function DayScreen() {
                       const person = row.kind === 'event' ? data.people.find(item => item.id === row.event.personId) : undefined;
                       function editRow() {
                         if (row.kind === 'meal') show({ kind: 'meal', meal: row.meal });
-                        if (row.kind === 'routine') show({ kind: 'routine', row });
+                        if (row.kind === 'routine') show({ kind: 'routine', day: selected, row });
                         if (row.kind === 'dayItem') {
                           const item = data?.dayItems[row.itemId];
                           if (item) show({ kind: 'dayItem', day: selected, item });
@@ -344,7 +323,7 @@ export default function DayScreen() {
                                     <EditButton reduce={reduce} label={`${row.title}を編集`} onPress={editRow} />
                                   )}
                                   {row.kind === 'bag' && (
-                                    <EditButton reduce={reduce} label="持ち物の確認を編集" onPress={() => show({ kind: 'bag', row })} />
+                                    <EditButton reduce={reduce} label="持ち物の確認を編集" onPress={() => show({ kind: 'bag', day: selected, row })} />
                                   )}
                                   {(row.kind === 'routine' || row.kind === 'dayItem' || row.kind === 'prep') && (
                                     <Tap reduce={reduce} label={`${row.title}の完了`} checked={done} onPress={() => toggle(row)}
@@ -395,8 +374,8 @@ export default function DayScreen() {
                         <Glass key={row.id} small style={[styles.spread, { paddingHorizontal: 12 }]}>
                           <Text style={[styles.bodyText, { flex: 1 }]}>{row.title}</Text>
                           <Button label="戻す" reduce={reduce} onPress={() => {
-                            if (row.kind === 'routine') void changeRoutine(row, {}, false);
-                            if (row.kind === 'bag') void skipBag(row, false);
+                            if (row.kind === 'routine') void changeRoutine(selected, row, {}, false);
+                            if (row.kind === 'bag') void skipBag(selected, row, false);
                           }} />
                         </Glass>
                       ))}
@@ -420,8 +399,8 @@ export default function DayScreen() {
       </ScrollView>
       {sheet?.kind === 'routine' && (
         <Sheet title="この日だけ編集" close={close} reduce={reduce}>
-          <EditRoutine row={sheet.row} reduce={reduce} save={change => changeRoutine(sheet.row, change)}
-            skip={() => changeRoutine(sheet.row, {}, true)} />
+          <EditRoutine key={`${sheet.day}/${sheet.row.id}`} row={sheet.row} reduce={reduce} save={change => changeRoutine(sheet.day, sheet.row, change)}
+            skip={() => changeRoutine(sheet.day, sheet.row, {}, true)} />
         </Sheet>
       )}
       {sheet?.kind === 'dayItem' && (
@@ -446,18 +425,11 @@ export default function DayScreen() {
           }))} />
         </Sheet>
       )}
-      {sheet?.kind === 'bag' && (
+      {sheet?.kind === 'bag' && data && (
         <Sheet title="持ち物の確認" close={close} reduce={reduce}>
-          <Text style={styles.fieldLabel}>外出の予定</Text>
-          <View style={styles.wrap}>
-            {timeline.candidates.map(event => (
-              <Button key={event.id} label={`${formatTime(minuteOfDay(new Date(event.start)))} ${event.title}`}
-                selected={event.id === sheet.row.record.event.id} disabled={calendarBusy || event.id === sheet.row.record.event.id}
-                reduce={reduce} onPress={() => void changeBagEvent(event)} />
-            ))}
-          </View>
-          {sheetError !== '' && <Text accessibilityRole="alert" style={styles.alert}>{sheetError}</Text>}
-          <Button reduce={reduce} label="この日は表示しない" disabled={calendarBusy} onPress={() => void skipBag(sheet.row, true)} />
+          <BagEditor key={sheet.day} day={sheet.day} today={today} assignments={data.assignments}
+            eventId={sheet.row.record.event.id} candidates={timeline.candidates} update={update} reduce={reduce}
+            closeAfterSave={closeAfterSave} skip={() => void skipBag(sheet.day, sheet.row, true)} />
         </Sheet>
       )}
       {sheet?.kind === 'settings' && data && (
@@ -470,5 +442,46 @@ export default function DayScreen() {
         </Sheet>
       )}
     </SafeAreaView>
+  );
+}
+
+function BagEditor({ day, today, assignments, eventId, candidates, update, reduce, closeAfterSave, skip }: {
+  day: string; today: string; assignments: DayData['assignments']; eventId: string; candidates: CalendarEvent[];
+  update: (change: (previous: DayData) => DayData) => Promise<boolean>; reduce: boolean; closeAfterSave: () => void; skip: () => void;
+}) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function choose(id: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const events = await readEvents([day], assignments, today);
+      let found = false;
+      const saved = await update(previous => {
+        const next = changeBagEvent(previous, day, id, events);
+        found = next !== previous;
+        return next;
+      });
+      if (!saved) setError('変更を保存できませんでした');
+      else if (!found) setError('予定が見つかりません');
+      else closeAfterSave();
+    } catch {
+      setError('予定を読み込めませんでした');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Text style={styles.fieldLabel}>外出の予定</Text>
+      <View style={styles.wrap}>
+        {candidates.map(event => (
+          <Button key={event.id} label={`${formatTime(minuteOfDay(new Date(event.start)))} ${event.title}`}
+            selected={event.id === eventId} disabled={busy || event.id === eventId} reduce={reduce} onPress={() => void choose(event.id)} />
+        ))}
+      </View>
+      {!!error && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
+      <Button reduce={reduce} label="この日は表示しない" disabled={busy} onPress={skip} />
+    </>
   );
 }

@@ -1,7 +1,9 @@
+import { missingCalendarAssignments, type ListedCalendar } from './calendarAssignments';
+import type { CalendarList, ReadCalendarEvent } from './calendarSource';
 import { offsetDay } from './dates';
-import { type DayData, type DayItem, type Person, type RoutineVersion, mealKey, recordKey } from './model';
+import { type DayChange, type DayData, type DayItem, type Person, type RoutineVersion, hasChange, mealKey, recordKey } from './model';
 import { sampleItems } from './sample';
-import { dayItemRowId, routineRecord, type DayTimelineRow } from './timeline';
+import { buildTimeline, dayItemRowId, newBagRecord, routineRecord, type DayTimelineRow } from './timeline';
 
 type PersonFields = Pick<Person, 'name' | 'color' | 'self'>;
 type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
@@ -38,6 +40,29 @@ export function removePerson(data: DayData, id: string): DayData {
   return { ...data, people: data.people.filter(item => item.id !== id) };
 }
 
+export function assignCalendar(data: DayData, calendar: ListedCalendar, personId: string): DayData {
+  if (!data.people.some(person => person.id === personId)) return data;
+  const existing = data.assignments.find(item => item.calendarId === calendar.id);
+  if (existing?.personId === personId && existing.name === calendar.name) return data;
+  const assignment = { calendarId: calendar.id, name: calendar.name, personId };
+  return { ...data, assignments: existing
+    ? data.assignments.map(item => item === existing ? assignment : item)
+    : [...data.assignments, assignment] };
+}
+
+export function unassignCalendar(data: DayData, calendarId: string): DayData {
+  const assignments = data.assignments.filter(item => item.calendarId !== calendarId);
+  return assignments.length === data.assignments.length ? data : { ...data, assignments };
+}
+
+export function reassignCalendar(data: DayData, oldId: string, newId: string, list: CalendarList): DayData {
+  const missing = missingCalendarAssignments(data.assignments, list).find(item => item.assignment.calendarId === oldId);
+  const candidate = missing?.candidate;
+  if (!missing || candidate?.id !== newId || !data.people.some(person => person.id === missing.assignment.personId)) return data;
+  return { ...data, assignments: data.assignments.map(item => item === missing.assignment
+    ? { ...item, calendarId: candidate.id, name: candidate.name } : item) };
+}
+
 function nextOrder(rows: { order: number }[]): number {
   return rows.reduce((max, row) => Math.max(max, row.order), -1) + 1;
 }
@@ -57,6 +82,32 @@ export function addDayItem(data: DayData, day: string, id: string, fields: DayIt
 
 function stopRowTimer(timer: DayData['timer'], day: string, rowId: string): DayData['timer'] {
   return timer?.day === day && timer.rowId === rowId ? null : timer;
+}
+
+export function changeRoutineForDay(data: DayData, day: string, row: Extract<DayTimelineRow, { kind: 'routine' }>,
+  change: DayChange, skipped?: boolean): DayData {
+  if (!hasChange(change) && skipped === undefined) return data;
+  const current = routineRecord(data, day, row);
+  const record = { ...current, change: { ...current.change, ...change }, skipped: skipped ?? current.skipped };
+  const timer = skipped ? stopRowTimer(data.timer, day, row.id) : data.timer;
+  return { ...data, timer, records: { ...data.records, [recordKey(day, row.routineId)]: record } };
+}
+
+export function setBagSkipped(data: DayData, day: string, row: Extract<DayTimelineRow, { kind: 'bag' }>, skipped: boolean): DayData {
+  const record = data.bags[day] ?? row.record;
+  return { ...data, bags: { ...data.bags, [day]: { ...record, skipped } } };
+}
+
+export function changeBagEvent(data: DayData, day: string, eventId: string, events: ReadCalendarEvent[]): DayData {
+  const matching = events.flatMap(event => {
+    if (event.id !== eventId) return [];
+    if (event.calendarId === undefined) return [event]; // Webの見本は予定自体が家族の番号を持つ。
+    const owner = data.assignments.find(item => item.calendarId === event.calendarId);
+    return owner ? [{ ...event, personId: owner.personId }] : [];
+  });
+  const [chosen] = buildTimeline(day, data, matching).candidates;
+  if (!chosen) return data;
+  return { ...data, bags: { ...data.bags, [day]: newBagRecord(day, chosen) } };
 }
 
 export function editDayItem(data: DayData, day: string, id: string, fields: DayItemFields): DayData {
