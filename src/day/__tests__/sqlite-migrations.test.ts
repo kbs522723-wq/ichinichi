@@ -21,8 +21,8 @@ type V1Table = typeof v1Tables[number];
 type V1Data = Omit<DayData, 'dayItems' | 'settings'>;
 
 const connections: DatabaseSync[] = [];
-function openDatabase() {
-  const db = new DatabaseSync(':memory:');
+function openDatabase(path = ':memory:') {
+  const db = new DatabaseSync(path);
   connections.push(db);
   return db;
 }
@@ -155,6 +155,175 @@ function snapshot(db: DatabaseSync) {
 }
 
 const seedUnexpected = () => Promise.reject(new Error('Unexpected sample seed'));
+
+async function populateVersion2(db: DatabaseSync) {
+  createV1(db, activeTimer);
+  await migrateDatabase(nodeStore(db), seedUnexpected);
+  db.prepare('INSERT INTO day_items VALUES (?, ?)').run('task', JSON.stringify({
+    id: 'task', day: today, title: '架空の項目', kind: 'chore', order: 0, time: { mode: 'band', band: '夜' },
+  }));
+  db.prepare('UPDATE settings SET payload = ? WHERE id = ?').run(JSON.stringify({
+    ...defaultSettings(), bagLeadMinutes: 45,
+  }), 'app');
+  // loadData が返さない行も含め、11表の全行を消す。
+  db.prepare('INSERT INTO settings VALUES (?, ?)').run('extra', '{}');
+}
+
+const expectedCleared: DayData = {
+  people: [{ id: 'self', name: '自分', self: true, color: '#285b45' }],
+  assignments: [], routines: [], versions: [], records: {}, bagItems: [], bags: {}, meals: {}, timer: null,
+  dayItems: {}, settings: { ...defaultSettings(), onboardingComplete: true },
+};
+
+test('版2の11表を消し、版と表を保って本人と案内済みの設定だけを読み直せる', async () => {
+  const db = openDatabase();
+  await populateVersion2(db);
+  const schema = () => db.prepare('SELECT name, sql FROM sqlite_schema ORDER BY name').all();
+  const before = schema();
+  const storage = createDayStorage(async () => nodeStore(db));
+  const loaded = await storage.loadData(today);
+  const saving = storage.saveData(today, loaded, { ...loaded, people: loaded.people.map(p => ({ ...p, name: '変更' })) });
+  const clearing = storage.clearData(today);
+  const reading = storage.loadData(tomorrow);
+  await saving;
+  expect(await clearing).toStrictEqual(expectedCleared);
+  expect(await reading).toStrictEqual(expectedCleared);
+  expect(version(db)).toBe(2);
+  expect(schema()).toEqual(before);
+  expect(tableNames(db)).toEqual([...v2Tables].sort());
+  for (const table of v2Tables) {
+    const rows = db.prepare(`SELECT id, payload FROM ${table}`).all();
+    const expected = table === 'settings' ? [['app', expectedCleared.settings]]
+      : table === 'people' ? [['self', expectedCleared.people[0]]] : [];
+    expect(rows.map(row => [row.id, JSON.parse(String(row.payload))])).toEqual(expected);
+  }
+  expect(await createDayStorage(async () => nodeStore(db)).loadData(tomorrow)).toStrictEqual(expectedCleared);
+});
+
+test('11表を削除して設定を戻す直前の失敗はロールバックし、別接続で元の11表と版を読める', async () => {
+  const path = 'file:clear-rollback?mode=memory&cache=shared';
+  const reader = openDatabase(path);
+  await populateVersion2(reader);
+  const before = snapshot(reader);
+  const original = await createDayStorage(async () => nodeStore(reader)).loadData(today);
+  const writer = openDatabase(path);
+  const fault = new Error('Injected clear failure');
+  const failing = nodeStore(writer, sql => {
+    if (sql.startsWith('INSERT OR REPLACE INTO settings ')) {
+      for (const name of v2Tables) {
+        const rows = writer.prepare(`SELECT id FROM ${name}`).all();
+        expect(rows).toEqual(name === 'people' ? [{ id: 'self' }] : []);
+      }
+      throw fault;
+    }
+  });
+  const connect = jest.fn(async () => nodeStore(openDatabase(path))).mockResolvedValueOnce(failing);
+  const storage = createDayStorage(connect);
+  await expect(storage.clearData(today)).rejects.toBe(fault);
+  expect(writer.isOpen).toBe(false);
+  expect(snapshot(reader)).toEqual(before);
+  expect(await storage.loadData(today)).toStrictEqual(original);
+  expect(connect).toHaveBeenCalledTimes(2);
+});
+
+test('secure_delete は消去のトランザクションより前と、別の書込接続の最初のDELETEまでに有効になる', async () => {
+  const db = openDatabase();
+  const writer = openDatabase();
+  await populateVersion2(db);
+  await populateVersion2(writer);
+  db.exec('PRAGMA secure_delete = OFF');
+  writer.exec('PRAGMA secure_delete = OFF');
+  const store = nodeStore(db);
+  const transaction = nodeStore(writer).transaction;
+  store.transaction = transaction;
+  const storage = createDayStorage(async () => store);
+  await storage.loadData(today);
+  const observed: unknown[] = [];
+  store.transaction = work => {
+    observed.push(db.isTransaction, db.prepare('PRAGMA secure_delete').get()?.secure_delete);
+    return transaction(tx => work({ ...tx, exec: async sql => {
+      if (sql.startsWith('DELETE FROM')) observed.push(writer.prepare('PRAGMA secure_delete').get()?.secure_delete);
+      await tx.exec(sql);
+    } }));
+  };
+  const outerExec = jest.spyOn(store, 'exec');
+  expect(await storage.clearData(today)).toStrictEqual(expectedCleared);
+  expect(observed).toEqual([false, 1, ...Array(11).fill(1)]);
+  expect(outerExec).not.toHaveBeenCalledWith('VACUUM');
+});
+
+test('secure_delete の事前設定に失敗したら11表を消さず接続を閉じる', async () => {
+  const path = 'file:secure-failure?mode=memory&cache=shared';
+  const reader = openDatabase(path);
+  await populateVersion2(reader);
+  const before = snapshot(reader);
+  const writer = openDatabase(path);
+  const store = nodeStore(writer);
+  const fault = new Error('secure_delete failed');
+  jest.spyOn(store, 'exec').mockRejectedValueOnce(fault);
+  const storage = createDayStorage(async () => store);
+  await expect(storage.clearData(today)).rejects.toBe(fault);
+  expect(snapshot(reader)).toEqual(before);
+  expect(writer.isOpen).toBe(false);
+});
+
+test.each(['成功', 'VACUUM', 'checkpoint', 'busy'])('コミット後の整理はVACUUM、WAL切り詰めの順。失敗なら再接続する（%s）', async failure => {
+  const path = 'file:compact-test?mode=memory&cache=shared';
+  const reader = openDatabase(path);
+  await populateVersion2(reader);
+  const writer = openDatabase(path);
+  const store = nodeStore(writer);
+  const connect = jest.fn(async () => nodeStore(openDatabase(path))).mockResolvedValueOnce(store);
+  const storage = createDayStorage(connect);
+  const calls: string[] = [];
+  const exec = store.exec;
+  store.exec = async sql => {
+    if (sql === 'VACUUM') {
+      calls.push(sql);
+      if (failure === 'VACUUM') throw new Error(failure);
+    }
+    await exec(sql);
+  };
+  const get = store.get.bind(store);
+  store.get = async <T>(sql: string, ...params: (string | number | null)[]) => {
+    if (sql === 'PRAGMA wal_checkpoint(TRUNCATE)') {
+      calls.push(sql);
+      if (failure === 'checkpoint') throw new Error(failure);
+      if (failure === 'busy') return { busy: 1 } as T;
+    }
+    return get<T>(sql, ...params);
+  };
+  const clearing = storage.clearData(today);
+  await expect(clearing).resolves.toStrictEqual(expectedCleared);
+  expect(calls).toEqual([]);
+  const cleanup = storage.compactAfterClear();
+  const reading = storage.loadData(tomorrow);
+  await cleanup;
+  expect(calls).toEqual(['VACUUM', 'PRAGMA wal_checkpoint(TRUNCATE)']);
+  expect(writer.isOpen).toBe(failure === '成功');
+  expect(await reading).toStrictEqual(expectedCleared);
+  expect(connect).toHaveBeenCalledTimes(failure === '成功' ? 1 : 2);
+});
+
+test('保存のトランザクションに失敗したら接続を閉じ、次の保存で開き直す', async () => {
+  const path = 'file:save-reopen?mode=memory&cache=shared';
+  const reader = openDatabase(path);
+  await populateVersion2(reader);
+  const writer = openDatabase(path);
+  const fault = new Error('save failed');
+  const store = nodeStore(writer, () => { throw fault; });
+  const connect = jest.fn(async () => nodeStore(openDatabase(path))).mockResolvedValueOnce(store);
+  const storage = createDayStorage(connect);
+  const previous = await storage.loadData(today);
+  const before = snapshot(reader);
+  const next = { ...previous, timer: null };
+  await expect(storage.saveData(today, previous, next)).rejects.toBe(fault);
+  expect(writer.isOpen).toBe(false);
+  expect(snapshot(reader)).toEqual(before);
+  await storage.saveData(today, previous, next);
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(await storage.loadData(today)).toStrictEqual(next);
+});
 
 test('新品の starterData は本人1人と見本の繰り返し・持ち物だけで始まる', () => {
   const samples = sampleItems(today);

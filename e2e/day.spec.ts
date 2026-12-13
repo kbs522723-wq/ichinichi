@@ -83,6 +83,14 @@ async function openBagSettings(page: Page) {
   return panel;
 }
 
+async function openClearSettings(page: Page) {
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.getByTestId('sheet-panel');
+  await panel.getByRole('button', { name: 'データの消去', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: 'データの消去' })).toBeVisible();
+  return panel;
+}
+
 async function openRecipe(page: Page) {
   await page.getByRole('button', { name: 'レシピを見る' }).click();
   await expect(page.getByRole('heading', { name: 'レシピ', exact: true })).toBeVisible();
@@ -524,6 +532,11 @@ test('h. 動きを減らす設定でも一連の操作ができる', async ({ pa
 });
 
 const allowedText = new Set([
+  'データの消去', 'すべてのデータを消す', 'すべてのデータを消しますか？', 'やめる',
+  'このiPhoneに保存した家族、カレンダーの割り当て、繰り返しの項目、その日だけの項目、持ち物、献立、記録、タイマー、設定を消します。予約した通知も取り消します。',
+  '標準のカレンダーの予定は残ります。消す前の内容がiCloudのバックアップに残ることがあります。', '消したデータは戻せません。',
+  'データを消せませんでした', '通知を取り消せませんでした',
+  '読み込み中です。少し待ってからもう一度押してください',
   '予定、繰り返しの項目、献立、持ち物を時系列で確認できます。タイマーもその場で使えます。',
   'カレンダーの予定', '予定を表示するために、iPhoneのカレンダーを読みます。読むだけで、予定を足す・変える・消すことはありません。iPhoneの確認画面には「フルアクセス」と出ます。',
   '繰り返しと持ち物の見本', '初めて入れた端末には、繰り返しの項目と持ち物の見本が入っています。設定の「見本を一括で消す」で消せます。',
@@ -581,6 +594,11 @@ test('i. 表示文言は機能ラベルと見本データの許可一覧に収�
   const panel = await openBagSettings(page);
   await verifyCopy(page);
   await panel.getByRole('button', { name: '閉じる' }).click();
+  await openClearSettings(page);
+  await verifyCopy(page);
+  await panel.getByRole('button', { name: 'すべてのデータを消す' }).click();
+  await verifyCopy(page);
+  await panel.getByRole('button', { name: '閉じる' }).click();
   await openRecipe(page);
   await verifyCopy(page);
   await closeRecipe(page);
@@ -596,6 +614,59 @@ test('i. 表示文言は機能ラベルと見本データの許可一覧に収�
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await selectTomorrow(page);
   await verifyCopy(page);
+});
+
+test('データの消去をやめると保存は変わらず、消すと再読み込み後も繰り返し・持ち物・献立と初回案内が戻らない', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await ready(page);
+  const dish = timeline(page).getByText('さばのレモン焼き＋焼きじゃがいも', { exact: true });
+  const saved = () => page.evaluate(() => localStorage.getItem('ichinichi/v1'));
+  const before = await saved();
+  expect(before).toBeTruthy();
+  const panel = await openClearSettings(page);
+  const start = panel.getByRole('button', { name: 'すべてのデータを消す', exact: true });
+  const confirm = panel.getByRole('button', { name: '消す', exact: true });
+  await expect(confirm).toHaveCount(0);
+  await expect(panel.getByText(/標準のカレンダーの予定は残ります。.*iCloud/)).toBeVisible();
+  await expect(panel.getByText('消したデータは戻せません。')).toBeVisible();
+  await start.click();
+  await expect(panel).toHaveCount(1);
+  await verifyNoOverflow(page);
+  await panel.getByRole('button', { name: 'やめる' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(await saved()).toBe(before);
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await expect(routine(page)).toBeVisible();
+  await expect(bag(page)).toBeVisible();
+  await expect(dish).toBeVisible();
+
+  await openClearSettings(page);
+  await start.click();
+  await confirm.click();
+  async function expectCleared() {
+    await ready(page);
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId('onboarding-sheet')).toHaveCount(0);
+    await expect(timeline(page).getByTestId(/^row-routine\//)).toHaveCount(0);
+    await expect(bag(page)).toHaveCount(0);
+    await expect(dish).toHaveCount(0);
+    await expect(page.getByTestId('row-prep/夕食')).toHaveCount(0);
+    await expect(timeline(page).getByText('図書館で本を返す')).toBeVisible();
+  }
+  await expectCleared();
+  await page.reload();
+  await expectCleared();
+  const after = JSON.parse((await saved())!);
+  expect(after.meals).toEqual({});
+  expect(after.settings.onboardingComplete).toBe(true);
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await panel.getByRole('button', { name: '見本', exact: true }).click();
+  await panel.getByRole('button', { name: '見本を入れる', exact: true }).click();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await expect(timeline(page).getByText('カーテンを開ける', { exact: true })).toBeVisible();
+  await expect(bag(page)).toBeVisible();
+  await expect(dish).toHaveCount(0);
 });
 
 test('保存のない初回は3画面を前後して始められ、再読み込み後は案内が出ない', async ({ page }) => {

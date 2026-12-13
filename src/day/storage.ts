@@ -1,6 +1,6 @@
 import { openDatabaseAsync } from 'expo-sqlite';
 import { recordKey, type DayData } from './model';
-import { starterData } from './sample';
+import { clearedData, starterData } from './sample';
 import { migrateDatabase, settingsId, tables } from './sqliteMigrations';
 import { expoSqliteStore, type SqlExecutor, type SqliteStore } from './sqliteStore';
 
@@ -75,7 +75,7 @@ export function createDayStorage(connect: () => Promise<SqliteStore>) {
     try {
       await db?.close();
     } catch {
-      // 呼び出し元には、読み込みや移行を止めた元のエラーを返す。
+      // 接続を捨て、操作を止めた元のエラーを保つ。
     }
   }
 
@@ -107,12 +107,56 @@ export function createDayStorage(connect: () => Promise<SqliteStore>) {
     saveData(today: string, previous: DayData, next: DayData): Promise<void> {
       return enqueue(async () => {
         const db = await database(today);
-        await db.transaction(tx => writeChanges(tx, next, previous));
+        try {
+          await db.transaction(tx => writeChanges(tx, next, previous));
+        } catch (error) {
+          await closeAfterFailure();
+          throw error;
+        }
+      });
+    },
+    clearData(today: string): Promise<DayData> {
+      return enqueue(async () => {
+        const db = await database(today);
+        const next = clearedData();
+        try {
+          const secureDelete = 'PRAGMA secure_delete = ON';
+          await db.exec(secureDelete);
+          await db.transaction(async tx => {
+            // Expo は専用の書込接続を開く。接続ごとの設定なのでこちらにも適用する。
+            await tx.exec(secureDelete);
+            for (const table of Object.values(tables)) await tx.exec(`DELETE FROM ${table}`);
+            await writeChanges(tx, next);
+          });
+        } catch (error) {
+          await closeAfterFailure();
+          throw error;
+        }
+        return next;
+      });
+    },
+    compactAfterClear(): Promise<void> {
+      return enqueue(async () => {
+        const db = opened;
+        if (!db) return;
+        let vacuumFailed = false;
+        try {
+          await db.exec('VACUUM');
+        } catch {
+          vacuumFailed = true;
+        }
+        try {
+          const checkpoint = await db.get<{ busy: number }>('PRAGMA wal_checkpoint(TRUNCATE)');
+          // 読み手が残って切り詰められないとき、SQLite は例外の代わりに busy=1 を返す。
+          if (vacuumFailed || checkpoint?.busy !== 0) await closeAfterFailure();
+        } catch {
+          await closeAfterFailure();
+        }
       });
     },
   };
 }
 
-export const { loadData, saveData } = createDayStorage(async () =>
+export const { loadData, saveData, clearData, compactAfterClear } = createDayStorage(async () =>
   expoSqliteStore(await openDatabaseAsync('ichinichi.db', { useNewConnection: true })),
 );

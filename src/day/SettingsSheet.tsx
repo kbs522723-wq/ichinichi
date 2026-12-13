@@ -12,6 +12,7 @@ import type { DayData, MealSlot, Minutes, Person, RoutineTime, RoutineVersion } 
 import { Button, Tap } from './motion';
 import { Field, Sheet, TimeFields, useTimeFields } from './sheets';
 import { palette, styles } from './styles';
+import type { ClearResult } from './useDayData';
 
 const sections = {
   people: '家族',
@@ -20,27 +21,49 @@ const sections = {
   mealSlots: '食事の枠',
   samples: '見本',
   calendars: 'カレンダーの割り当て',
+  clear: 'データの消去',
 } as const;
 type Section = keyof typeof sections;
 type Page = { kind: 'menu' | Section } | { kind: 'person' | 'routine'; id?: string } | { kind: 'mealSlot'; slot: MealSlot };
 type Save = (change: (data: DayData, today: string) => DayData, onSaved?: () => void) => Promise<void>;
 type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
 
-export function SettingsSheet({ data, calendars, refreshCalendars, update, close, reduce, initialSection }: {
+export function SettingsSheet({ data, calendars, refreshCalendars, update, clearAll, close, reduce, initialSection }: {
   data: DayData; calendars: CalendarList | null; refreshCalendars: (request: boolean) => Promise<CalendarList | null>;
   update: (change: (previous: DayData) => DayData) => Promise<boolean>; close: () => void; reduce: boolean;
-  initialSection?: Section;
+  clearAll: () => Promise<ClearResult>; initialSection?: Section;
 }) {
   const [page, setPage] = useState<Page>({ kind: initialSection ?? 'menu' });
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
   const today = dayKey(new Date());
   const routines = data.routines.filter(item => item.endsOn === undefined).sort((a, b) => a.order - b.order);
 
   function open(next: Page) {
+    if (page.kind === 'clear' && saving.current) return;
+    setConfirmClear(false);
     setError('');
     setPage(next);
+  }
+
+  async function clear() {
+    if (saving.current || !confirmClear) return;
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await clearAll();
+      if (result === 'cleared') {
+        close();
+      } else {
+        setError(result === 'reading' ? '読み込み中です。少し待ってからもう一度押してください' : 'データを消せませんでした');
+      }
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
   }
 
   const save: Save = async (change, onSaved) => {
@@ -69,7 +92,7 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
   const assigned = !!person && data.assignments.some(item => item.personId === person.id);
 
   return (
-    <Sheet title={title} close={close} reduce={reduce}>
+    <Sheet title={title} close={close} reduce={reduce} locked={page.kind === 'clear' && busy}>
       {page.kind !== 'menu' && (
         <View style={styles.wrap}><Button label="戻る" reduce={reduce} disabled={busy} onPress={() => open({ kind: parent })} /></View>
       )}
@@ -173,6 +196,24 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
       )}
       {page.kind === 'calendars' && (
         <CalendarAssignments data={data} calendars={calendars} refresh={refreshCalendars} reduce={reduce} save={save} busy={busy} />
+      )}
+      {page.kind === 'clear' && (
+        <>
+          <Text style={styles.bodyText}>このiPhoneに保存した家族、カレンダーの割り当て、繰り返しの項目、その日だけの項目、持ち物、献立、記録、タイマー、設定を消します。予約した通知も取り消します。</Text>
+          <Text style={styles.bodyText}>標準のカレンダーの予定は残ります。消す前の内容がiCloudのバックアップに残ることがあります。</Text>
+          <Text style={styles.alert}>消したデータは戻せません。</Text>
+          {confirmClear ? (
+            <>
+              <Text style={styles.fieldLabel}>すべてのデータを消しますか？</Text>
+              <View style={styles.wrap}>
+                <Button label="やめる" reduce={reduce} disabled={busy} onPress={() => {
+                  if (!saving.current) { setConfirmClear(false); setError(''); }
+                }} />
+                <Button label="消す" reduce={reduce} disabled={busy} onPress={() => void clear()} />
+              </View>
+            </>
+          ) : <Button label="すべてのデータを消す" reduce={reduce} onPress={() => setConfirmClear(true)} />}
+        </>
       )}
       {error !== '' && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
     </Sheet>

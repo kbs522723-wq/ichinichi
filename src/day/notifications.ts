@@ -21,6 +21,14 @@ function allowsNotifications(permission: Notifications.NotificationPermissionsSt
   return permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
 }
 
+export async function cancelAllReservations() {
+  if (Platform.OS === 'ios') await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
+export async function dismissDelivered() {
+  if (Platform.OS === 'ios') await Notifications.dismissAllNotificationsAsync();
+}
+
 export const timerNotifications: TimerNotifications = {
   async allowed() {
     return Platform.OS === 'ios' && allowsNotifications(await Notifications.getPermissionsAsync());

@@ -9,15 +9,19 @@ import {
 } from '../dayMutations';
 import { dateLabel, localDate, offsetDay, weekdays } from '../dates';
 import { type DayData, type RoutineVersion, type Timer, recordKey } from '../model';
-import { askForTimerNotifications } from '../notifications';
-import { demoData, sampleEvents, starterData } from '../sample';
-import { loadData, saveData } from '../storage';
+import { askForTimerNotifications, cancelAllReservations, dismissDelivered, timerNotifications } from '../notifications';
+import { clearedData, demoData, sampleEvents, starterData } from '../sample';
+import { clearData, compactAfterClear, loadData, saveData } from '../storage';
 import { pauseTimer, startTimer } from '../timer';
 import { buildTimeline, dayItemRowId, routineRecord } from '../timeline';
 
-jest.mock('react-native', () => ({
-  ...jest.requireActual('react-native-web'), Linking: { openSettings: jest.fn() },
-}));
+jest.mock('react-native', () => {
+  const native = jest.requireActual('react-native-web');
+  return {
+    ...native, Linking: { openSettings: jest.fn() },
+    Modal: jest.fn(props => jest.requireActual('react').createElement(native.Modal, props)),
+  };
+});
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual('react') as typeof import('react');
   return {
@@ -35,9 +39,10 @@ jest.mock('../glass', () => jest.requireActual('../glass.web'));
 jest.mock('../motion', () => ({ ...jest.requireActual('../motion'), useLessMotion: () => true }));
 jest.mock('../notifications', () => ({
   askForTimerNotifications: jest.fn(), installNotificationHandler: jest.fn(),
-  timerNotifications: { identifiers: async () => [], allowed: async () => false },
+  cancelAllReservations: jest.fn(), dismissDelivered: jest.fn(),
+  timerNotifications: { identifiers: jest.fn(async () => []), cancel: jest.fn(), allowed: jest.fn(), schedule: jest.fn() },
 }));
-jest.mock('../storage', () => ({ loadData: jest.fn(), saveData: jest.fn() }));
+jest.mock('../storage', () => ({ loadData: jest.fn(), saveData: jest.fn(), clearData: jest.fn(), compactAfterClear: jest.fn() }));
 jest.mock('../TimePicker', () => jest.requireActual('../TimePicker.tsx'));
 jest.mock('../useDayData', () => ({ useDayData: jest.fn() }));
 
@@ -530,6 +535,254 @@ describe('日画面のシート', () => {
   beforeAll(() => { harness = createDayScreenHarness(); }, 60_000);
   afterAll(() => harness?.dispose());
 
+  function prepareClear(currentDay: () => string = () => today) {
+    const actual = jest.requireActual<typeof import('../useDayData')>('../useDayData').useDayData;
+    const hook = jest.mocked(jest.requireMock<typeof import('../useDayData')>('../useDayData').useDayData);
+    hook.mockImplementation((_today, selected, days) => actual(currentDay(), selected, days));
+    jest.mocked(loadData).mockResolvedValue(twoDayItems());
+    jest.mocked(clearData).mockReset().mockResolvedValue(clearedData());
+    jest.mocked(saveData).mockReset().mockResolvedValue(undefined);
+    jest.mocked(listCalendars).mockResolvedValue({ status: 'sample', calendars: [] });
+    jest.mocked(readEvents).mockResolvedValue([]);
+    jest.mocked(cancelAllReservations).mockReset().mockResolvedValue(undefined);
+    jest.mocked(dismissDelivered).mockReset().mockResolvedValue(undefined);
+    jest.mocked(compactAfterClear).mockReset().mockResolvedValue(undefined);
+    jest.mocked(timerNotifications.identifiers).mockReset().mockResolvedValue([]);
+    jest.mocked(timerNotifications.cancel).mockReset().mockResolvedValue(undefined);
+    jest.mocked(timerNotifications.allowed).mockReset().mockResolvedValue(false);
+    jest.mocked(timerNotifications.schedule).mockReset().mockResolvedValue(undefined);
+    return () => hook.mock.results[hook.mock.results.length - 1].value as ReturnType<typeof actual>;
+  }
+
+  test('読み込み中は消去を受け付けず、消去の順番待ちから通知完了まで update は保存に届かない', async () => {
+    const state = prepareClear();
+    const loading = delayedSave();
+    jest.mocked(loadData).mockImplementationOnce(async () => { await loading.beforeSave(); return twoDayItems(); });
+    const writing = delayedSave();
+    jest.mocked(saveData).mockImplementationOnce(writing.beforeSave);
+    const notifying = delayedSave();
+    jest.mocked(dismissDelivered).mockImplementationOnce(notifying.beforeSave);
+    jest.mocked(listCalendars).mockRejectedValueOnce(new Error('Injected calendar failure'));
+    await harness.render(async () => {
+      expect(await state().clearAll()).toBe('reading');
+      expect(clearData).not.toHaveBeenCalled();
+      await loading.finish();
+      expect(state().error).toBe('カレンダーを読み込めませんでした');
+      await act(() => state().setError('変更を保存できませんでした'));
+      let clearing!: ReturnType<ReturnType<typeof state>['clearAll']>;
+      const unwanted = jest.fn((data: DayData) => data);
+      await act(async () => {
+        void state().update(data => ({ ...data, people: [] }), true);
+        clearing = state().clearAll();
+        expect(await state().update(unwanted, true)).toBe(false);
+      });
+      expect(clearData).not.toHaveBeenCalled();
+      expect(cancelAllReservations).not.toHaveBeenCalled();
+      await writing.finish();
+      expect(clearData).toHaveBeenCalledTimes(1);
+      expect(cancelAllReservations).toHaveBeenCalledTimes(1);
+      expect(state().data).toStrictEqual(clearedData());
+      expect(state().error).toBe('');
+      expect(await state().clearAll()).toBe('failed');
+      expect(await state().update(unwanted, true)).toBe(false);
+      await notifying.finish();
+      expect(await clearing).toBe('cleared');
+      expect(unwanted).not.toHaveBeenCalled();
+      expect(saveData).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        expect(await state().update(data => {
+          expect(data).toStrictEqual(clearedData());
+          return data;
+        })).toBe(true);
+      });
+    });
+  });
+
+  test.each([
+    { cancelled: false, dismissed: true, cancelFails: false, error: '' },
+    { cancelled: false, dismissed: true, cancelFails: true, error: '通知を取り消せませんでした' },
+    { cancelled: false, dismissed: true, cancelFails: false, otherId: 'probe-example', error: '' },
+    { cancelled: true, dismissed: false, cancelFails: false, error: '通知を取り消せませんでした' },
+  ])('通知の全消去後に失敗があれば個別に照合し、残る失敗だけを知らせる %j', async outcome => {
+    const state = prepareClear();
+    await harness.render(async () => {
+      const ids = new Set(outcome.cancelled ? [] : ['timer-example', 'ichinichi-timer-example']);
+      if (outcome.otherId) ids.add(outcome.otherId);
+      if (!outcome.cancelled) jest.mocked(cancelAllReservations).mockRejectedValue(new Error('bulk cancel failed'));
+      if (!outcome.dismissed) jest.mocked(dismissDelivered).mockRejectedValue(new Error('dismiss failed'));
+      jest.mocked(timerNotifications.identifiers).mockClear().mockImplementation(async () => [...ids]);
+      jest.mocked(timerNotifications.cancel).mockImplementation(async id => {
+        if (id === 'timer-example' && outcome.cancelFails) throw new Error('cancel failed');
+        ids.delete(id);
+      });
+      await act(async () => { await state().clearAll(); });
+      expect(jest.mocked(timerNotifications.cancel).mock.calls.flat()).toEqual(
+        outcome.cancelled ? [] : ['timer-example', 'ichinichi-timer-example',
+          ...(outcome.cancelFails ? ['timer-example'] : []), ...(outcome.otherId ? [outcome.otherId] : [])],
+      );
+      expect([...ids]).toEqual(outcome.cancelFails ? ['timer-example'] : []);
+      expect(state().error).toBe(outcome.error);
+      expect(state().data).toStrictEqual(clearedData());
+    });
+  });
+
+  test('全消去は保存、全予約、照合、残った全識別子、配信済み通知、ファイル整理の順で行う', async () => {
+    const state = prepareClear();
+    await harness.render(async () => {
+      const calls: string[] = [];
+      const ids = new Set(['timer-old', 'ichinichi-timer-old', 'other']);
+      jest.mocked(clearData).mockImplementation(async () => { calls.push('commit'); return clearedData(); });
+      jest.mocked(cancelAllReservations).mockImplementation(async () => { calls.push('all'); throw new Error('bulk failed'); });
+      jest.mocked(timerNotifications.identifiers).mockImplementation(async () => [...ids]);
+      jest.mocked(timerNotifications.cancel).mockImplementation(async id => {
+        calls.push(id);
+        if (id === 'timer-old' && calls.filter(call => call === id).length === 1) throw new Error('retry');
+        ids.delete(id);
+      });
+      jest.mocked(dismissDelivered).mockImplementation(async () => { calls.push('dismiss'); });
+      jest.mocked(compactAfterClear).mockImplementation(async () => { calls.push('compact'); });
+      await act(async () => { await state().clearAll(); });
+      expect(calls).toEqual(['commit', 'all', 'timer-old', 'ichinichi-timer-old', 'timer-old', 'other', 'dismiss', 'compact']);
+      expect([...ids]).toEqual([]);
+      expect(state().error).toBe('');
+    });
+  });
+
+  test.each([
+    [true, false, '通知を取り消せませんでした'],
+    [false, true, '通知を予約できませんでした'],
+    [true, true, '通知を予約できませんでした'],
+  ] as const)('照合のエラー文言を取り消しと予約で分け、両方なら予約を優先する（%s, %s）', async (cancelFails, scheduleFails, message) => {
+    const state = prepareClear();
+    await harness.render(async () => {
+      jest.mocked(timerNotifications.allowed).mockResolvedValue(true);
+      jest.mocked(timerNotifications.identifiers).mockResolvedValue(['timer-old']);
+      if (cancelFails) jest.mocked(timerNotifications.cancel).mockRejectedValue(new Error('cancel failed'));
+      if (scheduleFails) jest.mocked(timerNotifications.schedule).mockRejectedValue(new Error('schedule failed'));
+      await act(async () => {
+        await state().update(data => ({ ...data, timer: startTimer(today, dayItemRowId('item-1'), 10, 'countdown', Date.now()) }));
+      });
+      expect(state().error).toBe(message);
+    });
+  });
+
+  test('日付が変わり保存を読み直している間は設定に読み込み中と出し、元の保存と通知を保つ', async () => {
+    let date = today;
+    const state = prepareClear(() => date);
+    await harness.render(async (container, rerender) => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 670)); });
+      const panel = () => document.querySelector<HTMLElement>('[data-testid="sheet-panel"]')!;
+      await pressIn(container, '設定');
+      await pressIn(panel(), 'データの消去');
+      await pressIn(panel(), 'すべてのデータを消す');
+      const saved = state().data!;
+      expect(saved.dayItems['item-1']).toBeDefined();
+      const loading = delayedSave();
+      jest.mocked(loadData).mockImplementationOnce(async () => { await loading.beforeSave(); return saved; });
+      jest.mocked(timerNotifications.identifiers).mockClear();
+      date = tomorrow;
+      await rerender();
+      expect(loadData).toHaveBeenLastCalledWith(tomorrow);
+      try {
+        await pressIn(panel(), '消す');
+        expect(panel().querySelector('[role="alert"]')?.textContent).toBe('読み込み中です。少し待ってからもう一度押してください');
+        expect(state().data).toBe(saved);
+        expect(timerNotifications.identifiers).not.toHaveBeenCalled();
+      } finally {
+        await loading.finish();
+      }
+      expect(clearData).not.toHaveBeenCalled();
+      expect(cancelAllReservations).not.toHaveBeenCalled();
+      expect(dismissDelivered).not.toHaveBeenCalled();
+      expect(compactAfterClear).not.toHaveBeenCalled();
+      await pressIn(panel(), '消す');
+      expect(panel()).toBeNull();
+    });
+  });
+
+  test.each(['閉じるボタン', '背景', 'ドラッグ', 'onRequestClose'])('消去中は%sで閉じられず、保存失敗後は同じシートを閉じられる', async route => {
+    prepareClear();
+    const native = jest.requireMock<typeof import('react-native')>('react-native');
+    const modal = native.Modal as unknown as jest.Mock<unknown, [{ onRequestClose: () => void }]>;
+    const responder = jest.spyOn(native.PanResponder, 'create');
+    const writing = delayedSave();
+    jest.mocked(clearData).mockImplementationOnce(async () => { await writing.beforeSave(); throw new Error('save failed'); });
+    try {
+      await harness.render(async container => {
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 670)); });
+        const panel = () => document.querySelector<HTMLElement>('[data-testid="sheet-panel"]');
+        await pressIn(container, '設定');
+        await pressIn(panel()!, 'データの消去');
+        await pressIn(panel()!, 'すべてのデータを消す');
+        const original = panel()!;
+        const drag = () => responder.mock.calls.map(([config]) => config).filter(config => config.onPanResponderGrant).at(-1)!;
+        const event = {} as import('react-native').GestureResponderEvent;
+        const gesture = { dy: 120, vy: 1 } as import('react-native').PanResponderGestureState;
+        const attempt = async (locked: boolean) => {
+          await act(async () => {
+            if (route === '閉じるボタン') {
+              const close = button(original, '閉じる');
+              expect(close.getAttribute('aria-disabled') === 'true').toBe(locked);
+              close.click();
+            } else if (route === '背景') {
+              (original.previousElementSibling as HTMLElement).click();
+            } else if (route === 'ドラッグ') {
+              expect(drag().onStartShouldSetPanResponder!(event, gesture)).toBe(!locked);
+              drag().onPanResponderRelease!(event, gesture);
+            } else {
+              modal.mock.calls.at(-1)![0].onRequestClose();
+            }
+          });
+        };
+        await pressIn(original, '消す');
+        await attempt(true);
+        expect(panel()).toBe(original);
+        await writing.finish();
+        expect(panel()).toBe(original);
+        expect(original.querySelector('[role="alert"]')?.textContent).toBe('データを消せませんでした');
+        await attempt(false);
+        expect(panel()).toBeNull();
+      });
+    } finally {
+      responder.mockRestore();
+    }
+  });
+
+  test('消去中は戻る・やめる・閉じる・再実行を受け付けず、保存失敗時は通知と保存を保ち同じ節で再試行できる', async () => {
+    const state = prepareClear();
+    const writing = delayedSave();
+    jest.mocked(clearData).mockImplementationOnce(async () => {
+      await writing.beforeSave();
+      throw new Error('Injected storage failure');
+    });
+    await harness.render(async container => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 670)); });
+      const panel = () => document.querySelector<HTMLElement>('[data-testid="sheet-panel"]')!;
+      await pressIn(container, '設定');
+      await pressIn(panel(), 'データの消去');
+      await pressIn(panel(), 'すべてのデータを消す');
+      const initial = state().data;
+      jest.mocked(timerNotifications.identifiers).mockClear();
+      await pressIn(panel(), '消す');
+      for (const label of ['戻る', 'やめる', '消す', '閉じる']) await pressIn(panel(), label);
+      expect(panel().textContent).toContain('すべてのデータを消しますか？');
+      expect(clearData).toHaveBeenCalledTimes(1);
+      await writing.finish();
+      expect(panel().querySelector('[role="alert"]')?.textContent).toBe('データを消せませんでした');
+      expect(state().data).toBe(initial);
+      expect(cancelAllReservations).not.toHaveBeenCalled();
+      expect(dismissDelivered).not.toHaveBeenCalled();
+      expect(compactAfterClear).not.toHaveBeenCalled();
+      expect(timerNotifications.identifiers).not.toHaveBeenCalled();
+      expect(timerNotifications.cancel).not.toHaveBeenCalled();
+      jest.mocked(dismissDelivered).mockRejectedValue(new Error('dismiss failed'));
+      await pressIn(panel(), '消す');
+      expect(panel()).toBeNull();
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe('通知を取り消せませんでした');
+      expect(state().data).toStrictEqual(clearedData());
+    });
+  });
+
   test('カレンダーの許可は説明を読んで押したときだけ求め、拒否しても始められ、通知はタイマー開始時に求める', async () => {
     const initial = starterData(today);
     jest.mocked(loadData).mockResolvedValue(initial);
@@ -963,12 +1216,12 @@ function createDayScreenHarness() {
       });
     }
 
-    async function render(check: (container: HTMLElement) => Promise<void>) {
+    async function render(check: (container: HTMLElement, rerender: () => Promise<void>) => Promise<void>) {
       const container = window.document.body.appendChild(window.document.createElement('div'));
       const root = createRoot(container);
       try {
         await act(async () => root.render(createElement(DayScreen)));
-        await check(container);
+        await check(container, async () => { await act(async () => root.render(createElement(DayScreen))); });
       } finally {
         await act(async () => root.unmount());
         container.remove();

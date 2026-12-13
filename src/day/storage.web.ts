@@ -1,5 +1,5 @@
 import { defaultSettings, type DayData } from './model';
-import { demoData } from './sample';
+import { clearedData, demoData } from './sample';
 
 const key = 'ichinichi/v1';
 
@@ -17,3 +17,11 @@ export async function loadData(today: string): Promise<DayData> {
 export async function saveData(_today: string, _previous: DayData, next: DayData) {
   localStorage.setItem(key, JSON.stringify(next));
 }
+
+export async function clearData(_today: string): Promise<DayData> {
+  const next = clearedData();
+  localStorage.setItem(key, JSON.stringify(next));
+  return next;
+}
+
+export async function compactAfterClear() {}

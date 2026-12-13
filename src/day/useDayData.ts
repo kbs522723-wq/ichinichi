@@ -3,21 +3,50 @@ import { AppState } from 'react-native';
 import { beginCalendarRead, emptyCalendarCache, finishCalendarRead, missingWeekDays, type CalendarReadSource } from './calendarCache';
 import { listCalendars, readEvents, type CalendarList } from './calendarSource';
 import type { CalendarEvent, DayData } from './model';
-import { installNotificationHandler, timerNotifications } from './notifications';
+import { cancelAllReservations, dismissDelivered, installNotificationHandler, timerNotifications } from './notifications';
 import { MigrationError } from './sqliteMigrations';
-import { loadData, saveData } from './storage';
+import { clearData, compactAfterClear, loadData, saveData } from './storage';
 import { staleTimerMs } from './timer';
 import { createDayQueue, type TimerSyncIO } from './timerSync';
 import { getTimerName } from './timeline';
 
 type Update = (data: DayData) => DayData;
 type LoadError = 'newer-version' | 'migration-failed' | 'read-failed';
+export type ClearResult = 'cleared' | 'failed' | 'reading';
+
+async function clearReservations(sync: (io: TimerSyncIO) => Promise<void>, io: TimerSyncIO): Promise<boolean> {
+  try {
+    await cancelAllReservations();
+    return true;
+  } catch {
+    // 照合で失敗した予約も、直後に一覧を取り直して再試行する。
+    await sync({ ...io, onError: () => {} });
+  }
+
+  const notifications = io.notifications;
+  let failed = false;
+  try {
+    const remaining = await notifications.identifiers();
+    if (!remaining.length) return true;
+    for (const id of remaining) {
+      try {
+        await notifications.cancel(id);
+      } catch {
+        failed = true;
+      }
+    }
+    return (await notifications.identifiers()).length === 0 && !failed;
+  } catch {
+    return false;
+  }
+}
 
 export function useDayData(today: string, selected: string, days: string[]) {
   const [saved, setSaved] = useState<DayData | null>(null);
   const [pending, setPending] = useState<Update[]>([]);
   const committed = useRef<DayData | null>(null);
   const reading = useRef(true);
+  const clearing = useRef(false);
   const [queue] = useState(createDayQueue);
   const [error, setOperationError] = useState('');
   const [calendarError, setCalendarError] = useState('');
@@ -41,7 +70,9 @@ export function useDayData(today: string, selected: string, days: string[]) {
       setSaved(next);
     },
     notifications: timerNotifications,
-    onError: operation => setOperationError(operation === 'save' ? '変更を保存できませんでした' : '通知を予約できませんでした'),
+    onError: operation => setOperationError({
+      save: '変更を保存できませんでした', schedule: '通知を予約できませんでした', cancel: '通知を取り消せませんでした',
+    }[operation]),
   }), [today]);
 
   useEffect(() => {
@@ -138,11 +169,45 @@ export function useDayData(today: string, selected: string, days: string[]) {
   useEffect(() => loadSchedule('selected', [selected]), [loadSchedule, resume, selected]);
 
   const update = useCallback((change: Update, optimistic = false): Promise<boolean> => {
-    if (reading.current || !committed.current) return Promise.resolve(false);
+    if (reading.current || clearing.current || !committed.current) return Promise.resolve(false);
     if (optimistic) setPending(values => [...values, change]);
     return queue.update(timerIO, change, optimistic
       ? () => setPending(values => values.filter(value => value !== change)) : undefined);
   }, [queue, timerIO]);
+
+  const clearAll = useCallback(async (): Promise<ClearResult> => {
+    if (reading.current) return 'reading';
+    if (clearing.current || !committed.current) return 'failed';
+    clearing.current = true;
+    try {
+      return await queue.enqueue(async sync => {
+        let next: DayData;
+        try {
+          next = await clearData(today);
+        } catch {
+          return 'failed';
+        }
+        committed.current = next;
+        setSaved(next);
+        setPending([]);
+        setOperationError('');
+        setCalendarError('');
+
+        const cancelled = await clearReservations(sync, timerIO);
+        let dismissed = true;
+        try {
+          await dismissDelivered();
+        } catch {
+          dismissed = false;
+        }
+        if (!cancelled || !dismissed) setOperationError('通知を取り消せませんでした');
+        await compactAfterClear();
+        return 'cleared';
+      });
+    } finally {
+      clearing.current = false;
+    }
+  }, [queue, timerIO, today]);
 
   const timer = saved?.timer;
   useEffect(() => {
@@ -168,7 +233,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
   }, []);
 
   return {
-    data, ready, schedule, calendars, refreshCalendars, now, timerName, update,
+    data, ready, schedule, calendars, refreshCalendars, now, timerName, update, clearAll,
     error: error || calendarError, loadError, setError,
     retry: () => setBoot(value => value + 1),
   };

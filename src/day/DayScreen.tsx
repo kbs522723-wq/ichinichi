@@ -445,7 +445,7 @@ export default function DayScreen() {
       )}
       {sheet?.kind === 'settings' && data && (
         <SettingsSheet data={data} calendars={calendars} refreshCalendars={state.refreshCalendars}
-          update={update} close={close} reduce={reduce} initialSection={sheet.initialSection} />
+          update={update} clearAll={state.clearAll} close={close} reduce={reduce} initialSection={sheet.initialSection} />
       )}
       {sheet?.kind === 'timer' && (
         <Sheet title="動作中のタイマーを切り替えますか？" close={close} reduce={reduce}>

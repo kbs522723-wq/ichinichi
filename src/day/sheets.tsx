@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { HostInstance, ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,17 +25,28 @@ const anchorGap = 7;
 // 足さないと中身が送れる量（2026-12-06 のシミュレータでは31）で止まり、境目に届かない。
 const keyboardRoom = 200;
 
-export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
-  title: string; close: () => void; reduce: boolean;
+export function Sheet({ title, close, reduce, locked = false, children }: PropsWithChildren<{
+  title: string; close: () => void; reduce: boolean; locked?: boolean;
 }>) {
   const { height } = useWindowDimensions();
   const sheetHeight = useSharedValue(0);
   const offset = useSharedValue(reduce ? 0 : height);
   const grabOffset = useRef(0);
   const leaving = useRef(false);
+  const lock = useRef(locked);
+  useLayoutEffect(() => {
+    lock.current = locked;
+    if (locked) {
+      leaving.current = false;
+      cancelAnimation(offset);
+      offset.value = 0;
+    }
+  }, [locked, offset]);
   const currentClose = useRef(close);
   useEffect(() => { currentClose.current = close; }, [close]);
-  const finish = useCallback(() => currentClose.current(), []);
+  const finish = useCallback(() => {
+    if (!lock.current && leaving.current) currentClose.current();
+  }, []);
 
   useEffect(() => {
     if (leaving.current) {
@@ -47,7 +58,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   }, [finish, offset, reduce]);
 
   const dismiss = useCallback((velocity = 0) => {
-    if (leaving.current) return;
+    if (lock.current || leaving.current) return;
     leaving.current = true;
     if (reduce) close();
     else {
@@ -59,20 +70,22 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
   }, [close, finish, height, offset, reduce, sheetHeight]);
 
   const drag = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => !leaving.current,
+    onStartShouldSetPanResponder: () => !lock.current && !leaving.current,
     onPanResponderGrant: () => {
+      if (lock.current) return;
       cancelAnimation(offset);
       grabOffset.current = offset.value;
     },
     onPanResponderMove: (_, gesture) => {
-      if (!reduce) offset.value = Math.max(0, grabOffset.current + gesture.dy);
+      if (!lock.current && !reduce) offset.value = Math.max(0, grabOffset.current + gesture.dy);
     },
     onPanResponderRelease: (_, { dy, vy }) => {
+      if (lock.current) return;
       const speed = Number.isFinite(vy) ? vy : 0;
       if (dy > 84 || (dy > 22 && speed > 0.65)) dismiss(Math.max(-1800, Math.min(speed * 1000, 1800)));
       else if (!reduce) offset.value = withSpring(0, sheetSpring);
     },
-    onPanResponderTerminate: () => { if (!reduce) offset.value = withSpring(0, sheetSpring); },
+    onPanResponderTerminate: () => { if (!lock.current && !reduce) offset.value = withSpring(0, sheetSpring); },
   }), [dismiss, offset, reduce]);
 
   const panelMotion = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
@@ -137,7 +150,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetOverlay}>
         <GlassScrim style={reduce ? undefined : scrimMotion} />
         <Pressable accessibilityElementsHidden importantForAccessibility="no" accessible={false} tabIndex={-1}
-          style={StyleSheet.absoluteFill} onPress={() => dismiss()} />
+          style={StyleSheet.absoluteFill} disabled={locked} onPress={() => dismiss()} />
         <Animated.View testID="sheet-panel" style={[styles.sheetShell, !reduce && panelMotion]}
           accessibilityRole="none" accessibilityViewIsModal onLayout={event => { sheetHeight.value = event.nativeEvent.layout.height; }}>
           <Glass sheet style={styles.sheet}>
@@ -148,7 +161,7 @@ export function Sheet({ title, close, reduce, children }: PropsWithChildren<{
               </View>
               <View style={styles.spread}>
                 <Text accessibilityRole="header" style={[styles.heading, { flexShrink: 1 }]}>{title}</Text>
-                <Button label="閉じる" reduce={reduce} onPress={() => dismiss()} />
+                <Button label="閉じる" reduce={reduce} disabled={locked} onPress={() => dismiss()} />
               </View>
               <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={[styles.sheetContent, keyboardShown && { paddingBottom: keyboardRoom }]}
                 scrollEventThrottle={16} onScroll={event => { scrollY.current = event.nativeEvent.contentOffset.y; }}>

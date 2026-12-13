@@ -28,13 +28,23 @@ export function sampleItems(today: string, prefix = ''): Pick<DayData, 'routines
   };
 }
 
-export function starterData(today: string): DayData {
+function emptyData(): DayData {
   return {
     people: [{ id: 'self', name: '自分', self: true, color: '#285b45' }],
-    ...sampleItems(today),
+    routines: [], versions: [], bagItems: [],
     assignments: [], records: {}, meals: {}, bags: {}, timer: null,
     dayItems: {}, settings: defaultSettings(),
   };
+}
+
+export function clearedData(): DayData {
+  const data = emptyData();
+  data.settings.onboardingComplete = true;
+  return data;
+}
+
+export function starterData(today: string): DayData {
+  return { ...emptyData(), ...sampleItems(today) };
 }
 
 export function demoData(today: string): DayData {

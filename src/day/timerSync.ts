@@ -14,14 +14,14 @@ export type TimerSyncIO = {
   read(): DayData | null;
   write(previous: DayData, next: DayData): Promise<void>;
   notifications: TimerNotifications;
-  onError(operation: 'save' | 'notification'): void;
+  onError(operation: 'save' | 'schedule' | 'cancel'): void;
 };
 
 export function createDayQueue() {
   let tail = Promise.resolve();
 
-  function enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const result = tail.then(work);
+  function enqueue<T>(work: (syncTimers: typeof sync) => Promise<T>): Promise<T> {
+    const result = tail.then(() => work(sync));
     tail = result.then(() => {}, () => {});
     return result;
   }
@@ -42,16 +42,16 @@ export function createDayQueue() {
     }
 
     const notifications = io.notifications;
-    let notificationFailed = false;
+    let desired = desiredReservation(timer, now, true);
+    let failure: 'schedule' | 'cancel' | undefined;
     try {
-      let desired = desiredReservation(timer, now, true);
       if (desired && !(await notifications.allowed())) desired = null;
       const plan = planReservations(desired, await notifications.identifiers());
       for (const id of plan.cancel) {
         try {
           await notifications.cancel(id);
         } catch {
-          notificationFailed = true;
+          failure = 'cancel';
         }
       }
       if (plan.schedule) {
@@ -63,9 +63,9 @@ export function createDayQueue() {
         }
       }
     } catch {
-      notificationFailed = true;
+      failure = desired ? 'schedule' : 'cancel';
     }
-    if (notificationFailed) io.onError('notification');
+    if (failure) io.onError(failure);
   }
 
   function reconcile(io: TimerSyncIO) {

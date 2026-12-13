@@ -1,6 +1,8 @@
 import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 import type { DayData, Timer } from '../model';
-import { askForTimerNotifications, timerNotifications } from '../notifications';
+import { askForTimerNotifications, cancelAllReservations, dismissDelivered, timerNotifications } from '../notifications';
+import * as webNotifications from '../notifications.web';
 import { demoData } from '../sample';
 import { pauseTimer, reconcileTimer, startTimer, stopTimer, type TimerReservation } from '../timer';
 import { createDayQueue, type TimerSyncIO } from '../timerSync';
@@ -8,6 +10,7 @@ import { createDayQueue, type TimerSyncIO } from '../timerSync';
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn(), requestPermissionsAsync: jest.fn(),
+  cancelAllScheduledNotificationsAsync: jest.fn(), dismissAllNotificationsAsync: jest.fn(),
   IosAuthorizationStatus: { NOT_DETERMINED: 0, DENIED: 1, PROVISIONAL: 3 },
 }));
 
@@ -19,6 +22,35 @@ const correctId = 'timer-day-item/book-601000';
 const oldId = 'ichinichi-timer-1000';
 const probeId = 'probe-fixed';
 const active = startTimer(day, rowId, 10, 'countdown', start);
+
+test('iOS は予約の全取り消しと配信済み通知の消去を別々に実行する', async () => {
+  const cancel = jest.mocked(Notifications.cancelAllScheduledNotificationsAsync).mockResolvedValue(undefined);
+  const dismiss = jest.mocked(Notifications.dismissAllNotificationsAsync).mockResolvedValue(undefined);
+  await cancelAllReservations();
+  expect(dismiss).not.toHaveBeenCalled();
+  await dismissDelivered();
+  expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(dismiss.mock.invocationCallOrder[0]);
+  cancel.mockRejectedValueOnce(new Error('cancel failed'));
+  await expect(cancelAllReservations()).rejects.toThrow('cancel failed');
+  dismiss.mockRejectedValueOnce(new Error('dismiss failed'));
+  await expect(dismissDelivered()).rejects.toThrow('dismiss failed');
+});
+
+test('iOS以外とWebの全消去は通知APIを呼ばない', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  const cancel = jest.mocked(Notifications.cancelAllScheduledNotificationsAsync).mockClear();
+  const dismiss = jest.mocked(Notifications.dismissAllNotificationsAsync).mockClear();
+  try {
+    await cancelAllReservations();
+    await dismissDelivered();
+    await webNotifications.cancelAllReservations();
+    await webNotifications.dismissDelivered();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(dismiss).not.toHaveBeenCalled();
+  } finally {
+    platform.restore();
+  }
+});
 
 function setup(timer: Timer | null, ids: string[] = [], allowed = true) {
   let data: DayData = { ...demoData(day), timer, dayItems: { book: {
@@ -90,7 +122,7 @@ test('最初の取り消しに失敗しても残りを取り消し、正しい1�
   expect(notifications.cancel.mock.calls).toEqual([[oldId], ['timer-extra']]);
   expect(notifications.schedule.mock.calls).toEqual([[{ notificationId: correctId, endsAt }, '読書']]);
   expect([...pending]).toEqual([oldId, probeId, correctId]);
-  expect(io.onError.mock.calls).toEqual([['notification']]);
+  expect(io.onError.mock.calls).toEqual([['cancel']]);
   expect(io.onError.mock.invocationCallOrder[0]).toBeGreaterThan(notifications.schedule.mock.invocationCallOrder[0]);
 });
 
@@ -103,7 +135,7 @@ test('動作中のカウントダウンで許可確認に失敗したら予約�
   expect(notifications.cancel).not.toHaveBeenCalled();
   expect(notifications.schedule).not.toHaveBeenCalled();
   expect([...pending]).toEqual([correctId, oldId, probeId]);
-  expect(io.onError.mock.calls).toEqual([['notification']]);
+  expect(io.onError.mock.calls).toEqual([['schedule']]);
 });
 
 test.each(['操作', '照合'])('%s の保存に失敗したら許可確認を含め通知に触れない', async phase => {
@@ -148,7 +180,7 @@ test('保存直後に通知が中断されても、次の起動で保存から�
   notifications.allowed.mockRejectedValueOnce(new Error('通知処理の中断'));
   expect(await queue.update(io, data => ({ ...data, timer: active }))).toBe(true);
   expect(io.read().timer).toBe(active);
-  expect(io.onError).toHaveBeenCalledWith('notification');
+  expect(io.onError).toHaveBeenCalledWith('schedule');
   expect([...pending]).toEqual([]);
 
   await createDayQueue().reconcile(io);
