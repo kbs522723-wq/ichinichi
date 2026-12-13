@@ -3,6 +3,7 @@ import type { CalendarList, ReadCalendarEvent } from './calendarSource';
 import { offsetDay } from './dates';
 import { type DayChange, type DayData, type DayItem, type Meal, type MealSlot, type Person, type RoutineVersion, hasChange, mealKey, recordKey } from './model';
 import { sampleItems } from './sample';
+import { stopTimer } from './timer';
 import { buildTimeline, dayItemRowId, newBagRecord, routineRecord, type DayTimelineRow } from './timeline';
 
 type PersonFields = Pick<Person, 'name' | 'color' | 'self'>;
@@ -80,8 +81,8 @@ export function addDayItem(data: DayData, day: string, id: string, fields: DayIt
   return { ...data, dayItems: { ...data.dayItems, [id]: { ...fields, id, day, order } } };
 }
 
-function stopRowTimer(timer: DayData['timer'], day: string, rowId: string): DayData['timer'] {
-  return timer?.day === day && timer.rowId === rowId ? null : timer;
+function stopRowTimer(timer: DayData['timer'], day: string, rowId: string, at = Date.now()): DayData['timer'] {
+  return timer?.day === day && timer.rowId === rowId ? stopTimer(timer, 'reset', at) : timer;
 }
 
 export function changeRoutineForDay(data: DayData, day: string, row: Extract<DayTimelineRow, { kind: 'routine' }>,
@@ -209,7 +210,7 @@ export function toggleCompletion(data: DayData, day: string, row: CompletableRow
     const item = data.dayItems[row.itemId];
     if (!item || item.day !== day) return data;
     const completedAt = item.completedAt === undefined ? at : undefined;
-    const timer = completedAt === undefined ? data.timer : stopRowTimer(data.timer, day, row.id);
+    const timer = completedAt === undefined ? data.timer : stopRowTimer(data.timer, day, row.id, at);
     return { ...data, timer, dayItems: { ...data.dayItems, [item.id]: { ...item, completedAt } } };
   }
   if (row.kind === 'prep') {
@@ -222,7 +223,7 @@ export function toggleCompletion(data: DayData, day: string, row: CompletableRow
   const key = recordKey(day, row.routineId);
   const record = routineRecord(data, day, row);
   const completedAt = record.completedAt === undefined ? at : undefined;
-  const timer = completedAt === undefined ? data.timer : stopRowTimer(data.timer, day, row.id);
+  const timer = completedAt === undefined ? data.timer : stopRowTimer(data.timer, day, row.id, at);
   return { ...data, timer, records: { ...data.records, [key]: { ...record, completedAt } } };
 }
 
@@ -242,7 +243,7 @@ export function addRoutine(data: DayData, today: string, fields: RoutineFields):
 }
 
 function timerAfterRoutineChange(timer: DayData['timer'], id: string): DayData['timer'] {
-  return timer?.rowId === `routine/${id}` ? null : timer;
+  return timer ? stopRowTimer(timer, timer.day, `routine/${id}`) : timer;
 }
 
 export function editRoutine(data: DayData, today: string, id: string, fields: RoutineFields): DayData {

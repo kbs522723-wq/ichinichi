@@ -18,7 +18,7 @@ function routineVersionOnDay(versions: DayData['versions'], id: string, day: str
 
 export function getTimerName(data: DayData | null): string {
   const fallback = 'タイマー';
-  if (!data?.timer) return fallback;
+  if (!data?.timer || data.timer.status === 'idle') return fallback;
   const { day, rowId } = data.timer;
   if (rowId.startsWith(dayItemRowPrefix)) {
     const item = data.dayItems[rowId.slice(dayItemRowPrefix.length)];

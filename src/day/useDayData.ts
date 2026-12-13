@@ -3,10 +3,11 @@ import { AppState } from 'react-native';
 import { beginCalendarRead, emptyCalendarCache, finishCalendarRead, missingWeekDays, type CalendarReadSource } from './calendarCache';
 import { listCalendars, readEvents, type CalendarList } from './calendarSource';
 import type { CalendarEvent, DayData } from './model';
-import { installNotificationHandler, syncTimerNotification } from './notifications';
+import { installNotificationHandler, timerNotifications } from './notifications';
 import { MigrationError } from './sqliteMigrations';
 import { loadData, saveData } from './storage';
-import { reconcileTimer } from './timer';
+import { staleTimerMs } from './timer';
+import { createDayQueue, type TimerSyncIO } from './timerSync';
 import { getTimerName } from './timeline';
 
 type Update = (data: DayData) => DayData;
@@ -17,7 +18,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
   const [pending, setPending] = useState<Update[]>([]);
   const committed = useRef<DayData | null>(null);
   const reading = useRef(true);
-  const queue = useRef(Promise.resolve());
+  const [queue] = useState(createDayQueue);
   const [error, setOperationError] = useState('');
   const [calendarError, setCalendarError] = useState('');
   const [loadError, setLoadError] = useState<LoadError | null>(null);
@@ -31,16 +32,29 @@ export function useDayData(today: string, selected: string, days: string[]) {
   const [ready, setReady] = useState(false);
   const assignmentList = saved?.assignments;
 
+  const timerIO = useMemo<TimerSyncIO>(() => ({
+    now: Date.now,
+    read: () => committed.current,
+    async write(previous, next) {
+      await saveData(today, previous, next);
+      committed.current = next;
+      setSaved(next);
+    },
+    notifications: timerNotifications,
+    onError: operation => setOperationError(operation === 'save' ? '変更を保存できませんでした' : '通知を予約できませんでした'),
+  }), [today]);
+
   useEffect(() => {
     installNotificationHandler();
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') {
         setNow(Date.now());
         setResume(value => value + 1);
+        if (!reading.current) void queue.reconcile(timerIO);
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [queue, timerIO]);
 
   useEffect(() => {
     let current = true;
@@ -49,13 +63,14 @@ export function useDayData(today: string, selected: string, days: string[]) {
     setOperationError('');
     setLoadError(null);
     setReady(false);
-    queue.current = queue.current.then(async () => {
+    void queue.enqueue(async () => {
       if (!current) return;
       try {
         const data = await loadData(today);
         if (!current) return;
         committed.current = data;
         setSaved(data);
+        void queue.reconcile(timerIO);
         timeout = setTimeout(() => setReady(true), 650);
       } catch (error) {
         committed.current = null;
@@ -72,7 +87,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       current = false;
       clearTimeout(timeout);
     };
-  }, [boot, today]);
+  }, [boot, queue, timerIO, today]);
 
   const refreshCalendars = useCallback(async (request = false) => {
     const sequence = ++calendarListSequence.current;
@@ -125,60 +140,26 @@ export function useDayData(today: string, selected: string, days: string[]) {
   const update = useCallback((change: Update, optimistic = false): Promise<boolean> => {
     if (reading.current || !committed.current) return Promise.resolve(false);
     if (optimistic) setPending(values => [...values, change]);
-    const operation = queue.current.then(async () => {
-      try {
-        const previous = committed.current;
-        if (!previous) return false;
-        const next = change(previous);
-        if (next !== previous) {
-          await saveData(today, previous, next);
-          committed.current = next;
-          setSaved(next);
-        }
-        return true;
-      } catch {
-        setOperationError('変更を保存できませんでした');
-        return false;
-      } finally {
-        if (optimistic) setPending(values => values.filter(value => value !== change));
-      }
-    });
-    queue.current = operation.then(() => {});
-    return operation;
-  }, [today]);
+    return queue.update(timerIO, change, optimistic
+      ? () => setPending(values => values.filter(value => value !== change)) : undefined);
+  }, [queue, timerIO]);
 
   const timer = saved?.timer;
   useEffect(() => {
-    if (!timer || timer.status === 'finished') return;
+    if (!timer || timer.status === 'finished' || timer.status === 'idle') return;
     setNow(Date.now());
     const clock = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(clock);
   }, [timer]);
 
+  const due = timer?.status === 'running' && timer.mode === 'countdown'
+    ? now >= timer.endsAt
+    : (timer?.status === 'paused' || timer?.status === 'running') && now - timer.updatedAt > staleTimerMs;
   useEffect(() => {
-    if (!timer || reconcileTimer(timer, now) === timer) return;
-    void update(previous => previous.timer === timer
-      ? { ...previous, timer: reconcileTimer(timer, Date.now()) } : previous);
-  }, [now, timer, update]);
+    if (due) void queue.reconcile(timerIO);
+  }, [due, queue, timer, timerIO]);
 
   const timerName = getTimerName(saved);
-
-  const notificationQueue = useRef(Promise.resolve());
-  const hasSaved = !!saved;
-  useEffect(() => {
-    if (!hasSaved) return;
-    let current = true;
-    notificationQueue.current = notificationQueue.current.then(async () => {
-      if (!current) return;
-      try {
-        await syncTimerNotification(timer ?? null, timerName);
-      } catch {
-        if (current) setOperationError('通知を予約できませんでした');
-      }
-    });
-    return () => { current = false; };
-  }, [hasSaved, resume, timer, timerName]);
-
   const data = useMemo(() => saved ? pending.reduce((current, change) => change(current), saved) : null, [pending, saved]);
 
   const setError = useCallback((message: string) => {

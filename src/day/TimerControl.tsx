@@ -8,10 +8,11 @@ import { timerMs, timerText } from './timer';
 
 const lengths: Minutes[] = [10, 15, 20, 30];
 
-export function TimerControl({ defaultMinutes, timer, now, reduce, onStart, onPause, onReset }: {
+export function TimerControl({ defaultMinutes, timer: savedTimer, now, reduce, onStart, onPause, onReset }: {
   defaultMinutes: Minutes; timer: Timer | null; now: number; reduce: boolean;
   onStart: (minutes: Minutes, mode: Timer['mode']) => void; onPause: () => void; onReset: () => void;
 }) {
+  const timer = savedTimer?.status === 'idle' ? null : savedTimer;
   const [length, setLength] = useState(defaultMinutes);
   const [mode, setMode] = useState<Timer['mode']>('countdown');
   const minutes = timer?.minutes ?? length;

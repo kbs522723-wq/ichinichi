@@ -65,6 +65,10 @@ test('基準の予定が消えてから保存してもシートを開いた日�
   expect(restored.records[key]).toEqual({ ...saved.records[key], completedAt: 100, skipped: false });
 });
 
+function expectedIdleTimer({ day, rowId, mode, minutes }: Timer, updatedAt?: number) {
+  return { day, rowId, mode, minutes, status: 'idle', updatedAt: updatedAt ?? expect.any(Number) };
+}
+
 test('この日だけ休むと同じ日かつ同じ行のタイマーだけが待機に戻る', () => {
   const data = starterData(today);
   const row = routinesOn(data, today)[0];
@@ -72,7 +76,12 @@ test('この日だけ休むと同じ日かつ同じ行のタイマーだけが�
     const timer = startTimer(day, rowId, 10, 'countdown', 0);
     const previous = { ...data, timer };
     expect(changeRoutineForDay(previous, today, row, { note: '支度' }).timer).toBe(timer);
-    expect(changeRoutineForDay(previous, today, row, {}, true).timer).toBe(day === today && rowId === row.id ? null : timer);
+    const afterSkip = changeRoutineForDay(previous, today, row, {}, true).timer;
+    if (day === today && rowId === row.id) {
+      expect(afterSkip).toStrictEqual(expectedIdleTimer(timer));
+    } else {
+      expect(afterSkip).toBe(timer);
+    }
   }
 });
 
@@ -192,19 +201,19 @@ test('編集・完了・削除では指定した項目だけを書き換える',
   expect(toggleCompletion(removed, today, row, 300)).toBe(removed);
 });
 
-test('削除・完了・タイマーなしへの編集は対象のタイマーを同じ書き込みで解除する', () => {
+test('削除・完了・タイマーなしへの編集は対象のタイマーを同じ書き込みで待機にする', () => {
   const data = addDayItem(addDayItem(starterData(today), today, 'item-1', itemFields), tomorrow, 'item-2', itemFields);
   const [item, other] = Object.values(data.dayItems);
   const row = buildTimeline(today, data, []).rows.find(row => row.kind === 'dayItem')!;
   if (row.kind !== 'dayItem') throw new Error('Expected a day item');
   const timer = startTimer(today, dayItemRowId(item.id), 10, 'countdown', 10);
   const inProgress = { ...data, timer };
-  expect(removeDayItem(inProgress, today, item.id).timer).toBeNull();
-  expect(toggleCompletion(inProgress, today, row, 100).timer).toBeNull();
+  expect(removeDayItem(inProgress, today, item.id).timer).toStrictEqual(expectedIdleTimer(timer));
+  expect(toggleCompletion(inProgress, today, row, 100).timer).toStrictEqual(expectedIdleTimer(timer, 100));
   const edited = editDayItem(inProgress, today, item.id, {
     title: item.title, kind: item.kind, time: { mode: 'band', band: '昼' },
   });
-  expect(edited.timer).toBeNull();
+  expect(edited.timer).toStrictEqual(expectedIdleTimer(timer));
   expect(edited.dayItems[item.id].timer).toBeUndefined();
   expect(editDayItem(inProgress, today, item.id, { ...itemFields, note: '試しのメモ' }).timer).toBe(timer);
   const anotherTimer = startTimer(tomorrow, dayItemRowId(other.id), 10, 'countdown', 10);
@@ -310,11 +319,11 @@ const timers: Timer[] = [
 ];
 test.each(timers)('タイマーが $status のとき、変更・削除は対象のタイマーだけ待機に戻す', timer => {
   const initial = { ...starterData(yesterday), timer };
-  expect(editRoutine(initial, today, 'curtains', fields).timer).toBeNull();
-  expect(removeRoutine(initial, today, 'curtains').timer).toBeNull();
+  expect(editRoutine(initial, today, 'curtains', fields).timer).toStrictEqual(expectedIdleTimer(timer));
+  expect(removeRoutine(initial, today, 'curtains').timer).toStrictEqual(expectedIdleTimer(timer));
   expect(editRoutine(initial, today, 'water', fields).timer).toBe(timer);
   expect(removeRoutine(initial, today, 'water').timer).toBe(timer);
-  expect(removeSamples(initial, today).timer).toBeNull();
+  expect(removeSamples(initial, today).timer).toStrictEqual(expectedIdleTimer(timer));
 });
 
 test('見本の再登録は重複せず、削除しても記録のある繰り返しと持ち物の写しが残る', () => {

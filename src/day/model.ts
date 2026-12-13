@@ -61,6 +61,7 @@ export type BagRecord = {
 export type Timer = {
   day: string; rowId: string; minutes: Minutes; updatedAt: number; mode: 'countdown' | 'stopwatch';
 } & (
+  | { status: 'idle' }
   | { status: 'running'; mode: 'countdown'; endsAt: number; notificationId: string }
   | { status: 'running'; mode: 'stopwatch' }
   | { status: 'paused'; mode: 'countdown'; remainingMs: number }

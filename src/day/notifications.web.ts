@@ -1,5 +1,10 @@
-import type { Timer } from './model';
+import type { TimerNotifications } from './timerSync';
 
 export function installNotificationHandler() {}
 export async function askForTimerNotifications() {}
-export async function syncTimerNotification(_timer: Timer | null, _title: string) {}
+export const timerNotifications: TimerNotifications = {
+  allowed: async () => false,
+  identifiers: async () => [],
+  cancel: async () => {},
+  schedule: async () => {},
+};

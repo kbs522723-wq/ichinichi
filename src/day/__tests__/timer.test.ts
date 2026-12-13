@@ -24,5 +24,7 @@ test('期限を過ぎたタイマーは終了を残し、古いストップウ�
   const finished = reconcileTimer(timer, later);
   expect(finished).toMatchObject({ status: 'finished' });
   expect(reconcileTimer(finished, later + 1000)).toBe(finished);
-  expect(reconcileTimer(startTimer(day, 'routine/ready', 15, 'stopwatch', now), later)).toBeNull();
+  expect(reconcileTimer(startTimer(day, 'routine/ready', 15, 'stopwatch', now), later)).toEqual({
+    day, rowId: 'routine/ready', minutes: 15, mode: 'stopwatch', status: 'idle', updatedAt: later,
+  });
 });

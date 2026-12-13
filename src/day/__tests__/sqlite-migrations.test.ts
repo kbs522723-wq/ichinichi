@@ -271,6 +271,18 @@ test('a load failure after opening closes the connection before the next read', 
   await expect(second).resolves.toStrictEqual(starterData(today));
 });
 
+test('v2 は動作中のカウントダウンの旧識別子と終了時刻をそのまま読み込める', async () => {
+  const db = openDatabase();
+  const connect = async () => nodeStore(db);
+  const storage = createDayStorage(connect);
+  const before = await storage.loadData(today);
+  await storage.saveData(today, before, { ...before, timer: activeTimer });
+  const writes = rowWrites(db);
+  expect(version(db)).toBe(2);
+  expect((await createDayStorage(connect).loadData(tomorrow)).timer).toStrictEqual(activeTimer);
+  expect(rowWrites(db)).toBe(writes);
+});
+
 test('v2 opens without rewrites after day items and settings have been saved', async () => {
   const db = openDatabase();
   const connect = async () => nodeStore(db);

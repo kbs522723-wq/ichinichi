@@ -1,8 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import type { Timer } from './model';
-
-const prefix = 'ichinichi-timer-';
+import type { TimerNotifications } from './timerSync';
 
 export function installNotificationHandler() {
   if (Platform.OS !== 'ios') return;
@@ -16,22 +14,27 @@ export function installNotificationHandler() {
 export async function askForTimerNotifications(): Promise<void> {
   if (Platform.OS !== 'ios') return;
   const permission = await Notifications.getPermissionsAsync();
-  if (!permission.granted && permission.canAskAgain) await Notifications.requestPermissionsAsync();
+  if (!allowsNotifications(permission) && permission.canAskAgain) await Notifications.requestPermissionsAsync();
 }
 
-export async function syncTimerNotification(timer: Timer | null, title: string): Promise<void> {
-  if (Platform.OS !== 'ios') return;
-  const permission = await Notifications.getPermissionsAsync();
-  const granted = permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
-  const active = timer?.status === 'running' && timer.mode === 'countdown' && timer.endsAt > Date.now() && granted
-    ? timer : null;
-  const pending = (await Notifications.getAllScheduledNotificationsAsync()).filter(item => item.identifier.startsWith(prefix));
-  if (active && pending.length === 1 && pending[0].identifier === active.notificationId) return;
-  for (const notification of pending) await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-  if (!active || active.endsAt <= Date.now()) return;
-  await Notifications.scheduleNotificationAsync({
-    identifier: active.notificationId,
-    content: { title: 'タイマー終了', body: title, sound: true },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: active.endsAt },
-  });
+function allowsNotifications(permission: Notifications.NotificationPermissionsStatus) {
+  return permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
 }
+
+export const timerNotifications: TimerNotifications = {
+  async allowed() {
+    return Platform.OS === 'ios' && allowsNotifications(await Notifications.getPermissionsAsync());
+  },
+  async identifiers() {
+    if (Platform.OS !== 'ios') return [];
+    return (await Notifications.getAllScheduledNotificationsAsync()).map(item => item.identifier);
+  },
+  cancel: id => Notifications.cancelScheduledNotificationAsync(id),
+  async schedule({ notificationId, endsAt }, title) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: notificationId,
+      content: { title: 'タイマー終了', body: title, sound: true },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: endsAt },
+    });
+  },
+};

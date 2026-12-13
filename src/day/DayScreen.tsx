@@ -19,7 +19,7 @@ import { EditDayItem, EditMeal, EditRoutine, RecipeContent, Sheet } from './shee
 import { palette, styles, wideScreen } from './styles';
 import { TimerControl } from './TimerControl';
 import { bagCount, buildTimeline, dayHasItems, routineRecord, type DayTimelineRow } from './timeline';
-import { pauseOrResume, startTimer } from './timer';
+import { needsTimerSwitchConfirmation, pauseOrResume, startTimer, stopTimer } from './timer';
 import { useDayData } from './useDayData';
 
 type RoutineRow = Extract<TimelineRow, { kind: 'routine' }>;
@@ -117,7 +117,7 @@ export default function DayScreen() {
       startingTimer.current = true;
       try {
         try {
-          await askForTimerNotifications();
+          if (mode === 'countdown') await askForTimerNotifications();
         } catch {
           setError('通知の許可を確認できませんでした');
         }
@@ -137,16 +137,15 @@ export default function DayScreen() {
         startingTimer.current = false;
       }
     };
-    const timer = data?.timer;
-    if ((timer?.status === 'running' || timer?.status === 'paused') && (timer.day !== selected || timer.rowId !== row.id)) {
+    if (needsTimerSwitchConfirmation(data?.timer ?? null, { day: selected, rowId: row.id })) {
       show({ kind: 'timer', start: launch });
     } else void launch();
   }
 
   function updateTimer(row: TimerRow, pause: boolean) {
     const at = Date.now();
-    void update(previous => previous.timer?.day === selected && previous.timer.rowId === row.id
-      ? { ...previous, timer: pause ? pauseOrResume(previous.timer, at) : null } : previous);
+    void update(previous => previous.timer?.day === selected && previous.timer.rowId === row.id && previous.timer.status !== 'idle'
+      ? { ...previous, timer: pause ? pauseOrResume(previous.timer, at) : stopTimer(previous.timer, 'reset', at) } : previous);
   }
 
   const waiting = !data || !state.ready || (!selectedEvents && !error);
@@ -226,7 +225,8 @@ export default function DayScreen() {
               {data.timer?.status === 'finished' && (
                 <Glass small style={[styles.spread, { paddingHorizontal: 14 }]}>
                   <Text accessibilityRole="alert" style={[styles.bodyText, { flex: 1 }]}>{timerName}のタイマーが終了しました</Text>
-                  <Button label="閉じる" reduce={reduce} onPress={() => void update(previous => ({ ...previous, timer: null }))} />
+                  <Button label="閉じる" reduce={reduce} onPress={() => void update(previous => previous.timer === data.timer
+                    ? { ...previous, timer: stopTimer(previous.timer, 'dismiss', Date.now()) } : previous)} />
                 </Glass>
               )}
               <View key={selected} testID="day-content" style={[styles.body, wide && styles.bodyWide]}>
