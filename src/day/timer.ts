@@ -82,10 +82,6 @@ export function resumeTimer(timer: Timer | null, now: number): Timer | null {
   return { day, rowId, minutes, mode, updatedAt: now, status: 'running', endsAt, notificationId: notificationIdFor(rowId, endsAt) };
 }
 
-export function pauseOrResume(timer: Timer | null, now: number): Timer | null {
-  return timer?.status === 'paused' ? resumeTimer(timer, now) : pauseTimer(timer, now);
-}
-
 export function normalizeNotificationId(timer: Timer | null): Timer | null {
   if (timer?.status !== 'running' || timer.mode !== 'countdown') return timer;
   const notificationId = notificationIdFor(timer.rowId, timer.endsAt);

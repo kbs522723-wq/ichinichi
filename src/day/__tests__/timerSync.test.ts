@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import type { DayData, Timer } from '../model';
 import { askForTimerNotifications, timerNotifications } from '../notifications';
 import { starterData } from '../sample';
-import { pauseOrResume, reconcileTimer, startTimer, stopTimer, type TimerReservation } from '../timer';
+import { pauseTimer, reconcileTimer, startTimer, stopTimer, type TimerReservation } from '../timer';
 import { createDayQueue, type TimerSyncIO } from '../timerSync';
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
@@ -59,7 +59,7 @@ test('段3：旧予約と余分な予約はすべて取り消し、確認用を�
 
 test.each([
   ['許可なし', active, false],
-  ['一時停止', pauseOrResume(active, start + 10), true],
+  ['一時停止', pauseTimer(active, start + 10), true],
   ['ストップウォッチ', startTimer(day, rowId, 10, 'stopwatch', start), true],
   ['終了', reconcileTimer(active, endsAt), true],
   ['待機', stopTimer(active, 'reset', start), true],
@@ -110,7 +110,7 @@ test.each(['操作', '照合'])('%s の保存に失敗したら許可確認を�
   const { io, pending, queue, notifications } = setup(active, [correctId]);
   io.write.mockRejectedValueOnce(new Error('保存失敗'));
   if (phase === '操作') {
-    expect(await queue.update(io, data => ({ ...data, timer: pauseOrResume(data.timer, start + 10) }))).toBe(false);
+    expect(await queue.update(io, data => ({ ...data, timer: pauseTimer(data.timer, start + 10) }))).toBe(false);
   } else {
     io.now.mockReturnValue(endsAt);
     await queue.reconcile(io);
@@ -178,13 +178,13 @@ test('操作・復帰・次の操作は1本の順番待ちで最新の保存を�
   notifications.identifiers.mockImplementationOnce(() => { firstListing(); return listing; });
   const first = queue.update(io, data => ({ ...data, timer: active }));
   const resume = queue.reconcile(io);
-  const pause = queue.update(io, data => ({ ...data, timer: pauseOrResume(data.timer, start + 10) }));
+  const pause = queue.update(io, data => ({ ...data, timer: pauseTimer(data.timer, start + 10) }));
   await startedListing;
   expect(io.write).toHaveBeenCalledTimes(1);
   expect(notifications.allowed).toHaveBeenCalledTimes(1);
   finishListing([]);
   await Promise.all([first, resume, pause]);
-  expect(io.read().timer).toStrictEqual(pauseOrResume(active, start + 10));
+  expect(io.read().timer).toStrictEqual(pauseTimer(active, start + 10));
   expect(notifications.schedule).toHaveBeenCalledTimes(1);
   expect(notifications.cancel.mock.calls).toEqual([[correctId]]);
   expect([...pending]).toEqual([]);

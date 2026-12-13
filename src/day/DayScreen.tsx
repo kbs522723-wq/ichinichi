@@ -120,7 +120,9 @@ export default function DayScreen() {
         } catch {
           setError('通知の許可を確認できませんでした');
         }
-        await update(previous => {
+        void update(previous => {
+          const current = previous.timer;
+          if (current?.day === selected && current.rowId === row.id && (current.status === 'running' || current.status === 'paused')) return previous;
           const timer = startTimer(selected, row.id, minutes, mode, Date.now());
           if (row.kind === 'dayItem') {
             const item = previous.dayItems[row.itemId];
@@ -130,7 +132,7 @@ export default function DayScreen() {
           const record = routineRecord(previous, selected, row);
           if (record.completedAt !== undefined || record.skipped) return previous;
           return { ...previous, timer, records: { ...previous.records, [recordKey(selected, row.routineId)]: record } };
-        });
+        }, true);
       } finally {
         startingTimer.current = false;
       }
@@ -145,9 +147,10 @@ export default function DayScreen() {
       if (previous.timer?.day !== target.day || previous.timer.rowId !== target.rowId) return previous;
       const timer = change(previous.timer, Date.now());
       return timer === previous.timer ? previous : { ...previous, timer };
-    });
+    }, true);
   }
 
+  const finishedTimer = data?.timer?.status === 'finished' ? data.timer : null;
   const waiting = !data || !state.ready || (!selectedEvents && !error);
   const loadMessage = loadError && {
     'newer-version': 'このアプリより新しい版で保存されたデータです。データは消していません。アプリを最新にしてから開いてください。',
@@ -222,11 +225,11 @@ export default function DayScreen() {
                   <Button label="閉じる" reduce={reduce} onPress={() => setError('')} />
                 </View>
               )}
-              {data.timer?.status === 'finished' && (
+              {finishedTimer && (
                 <Glass small style={[styles.spread, { paddingHorizontal: 14 }]}>
                   <Text accessibilityRole="alert" numberOfLines={1} adjustsFontSizeToFit style={[styles.bodyText, { flex: 1 }]}>{timerName}のタイマーが終了しました</Text>
-                  <Button label="閉じる" reduce={reduce} onPress={() => void update(previous => previous.timer === data.timer
-                    ? { ...previous, timer: stopTimer(previous.timer, 'dismiss', Date.now()) } : previous)} />
+                  <Button label="閉じる" reduce={reduce} onPress={() =>
+                    updateTimer(finishedTimer, (timer, at) => stopTimer(timer, 'dismiss', at))} />
                 </Glass>
               )}
               <View key={selected} testID="day-content" style={[styles.body, wide && styles.bodyWide]}>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import type { Minutes, Timer } from './model';
 import { Glass } from './glass';
@@ -13,22 +13,31 @@ export function TimerControl({ defaultMinutes, timer, now, reduce, onStart, onPa
   onStart: (minutes: Minutes, mode: Timer['mode']) => void; onPause: () => void; onResume: () => void; onReset: () => void;
   onChangeMode: (mode: Timer['mode']) => void; onSelectLength: (minutes: Minutes) => void;
 }) {
-  const [localMinutes, setLocalMinutes] = useState(defaultMinutes);
-  const [localMode, setLocalMode] = useState<Timer['mode']>();
+  const savedMinutes = timer?.minutes;
+  const savedMode = timer?.mode;
+  const [localMinutes, setLocalMinutes] = useState(savedMinutes ?? defaultMinutes);
+  const [localMode, setLocalMode] = useState<Timer['mode']>(savedMode ?? 'countdown');
   const activeTimer = timer?.status === 'idle' ? null : timer;
-  const minutes = timer?.minutes ?? localMinutes;
-  const mode = activeTimer?.mode ?? localMode ?? timer?.mode ?? 'countdown';
+  const active = !!activeTimer;
+  const minutes = savedMinutes ?? localMinutes;
+  const mode = activeTimer?.mode ?? localMode;
+  useLayoutEffect(() => {
+    if (savedMinutes !== undefined) setLocalMinutes(savedMinutes);
+  }, [savedMinutes]);
+  // 待機の間に長さだけ保存しても、画面で選んだ種類は保つ。
+  useLayoutEffect(() => {
+    if (savedMode) setLocalMode(savedMode);
+  }, [savedMode, active]);
   const stopwatch = mode === 'stopwatch';
   const busy = timer?.status === 'running' || timer?.status === 'paused';
-  const ms = stopwatch && !activeTimer ? 0 : timerMs(activeTimer, now, minutes);
+  const ms = activeTimer ? timerMs(activeTimer, Math.max(now, activeTimer.updatedAt), minutes)
+    : stopwatch ? 0 : minutes * 60_000;
   const controls = { reduce };
 
   function switchMode(next: Timer['mode']) {
     if (mode === next) return;
-    if (activeTimer) {
-      setLocalMode(undefined);
-      onChangeMode(next);
-    } else setLocalMode(next);
+    setLocalMode(next);
+    if (activeTimer) onChangeMode(next);
   }
 
   function selectLength(next: Minutes) {
