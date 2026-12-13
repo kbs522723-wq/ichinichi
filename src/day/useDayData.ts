@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import { beginCalendarRead, emptyCalendarCache, finishCalendarRead, missingWeekDays, type CalendarReadSource } from './calendarCache';
 import { listCalendars, readEvents, type CalendarList } from './calendarSource';
-import { offsetDay } from './dates';
 import type { CalendarEvent, DayData } from './model';
 import { installNotificationHandler, syncTimerNotification } from './notifications';
 import { MigrationError } from './sqliteMigrations';
@@ -24,7 +24,9 @@ export function useDayData(today: string, selected: string, days: string[]) {
   const [boot, setBoot] = useState(0);
   const [resume, setResume] = useState(0);
   const [calendars, setCalendars] = useState<CalendarList | null>(null);
-  const [schedule, setSchedule] = useState<Record<string, CalendarEvent[]>>({});
+  const calendarListSequence = useRef(0);
+  const cache = useRef(emptyCalendarCache(1));
+  const [schedule, setSchedule] = useState(cache.current.schedule);
   const [now, setNow] = useState(Date.now);
   const [ready, setReady] = useState(false);
   const assignmentList = saved?.assignments;
@@ -73,49 +75,51 @@ export function useDayData(today: string, selected: string, days: string[]) {
   }, [boot, today]);
 
   const refreshCalendars = useCallback(async (request = false) => {
+    const sequence = ++calendarListSequence.current;
     try {
       const result = await listCalendars(request);
+      if (sequence !== calendarListSequence.current) return null;
       setCalendars(result);
       return result;
     } catch {
-      setCalendarError('カレンダーを読み込めませんでした');
+      if (sequence === calendarListSequence.current) setCalendarError('カレンダーを読み込めませんでした');
       return null;
     }
   }, []);
 
   useEffect(() => {
     void refreshCalendars();
+    return () => { calendarListSequence.current += 1; };
   }, [refreshCalendars, resume]);
 
   const calendarStatus = calendars?.status;
-  useEffect(() => {
-    setSchedule({});
+  useLayoutEffect(() => {
+    setSchedule(cache.current.schedule);
+    return () => { cache.current = emptyCalendarCache(cache.current.generation + 1); };
   }, [assignmentList, calendarStatus, resume, today]);
 
-  useEffect(() => {
-    if (!assignmentList || !calendarStatus) return;
-    let current = true;
-    const range = Array.from({ length: 35 }, (_, index) => offsetDay(days[0], index - 14));
-    void readEvents(range, assignmentList, today).then(events => {
-      if (!current) return;
-      // 選んだ日を個別に読み直した結果は、帯の読み足しで上書きしない。
-      setSchedule(previous => ({ ...Object.fromEntries(range.map(day => [day, events])), ...previous }));
-    }).catch(() => {
-      if (current) setCalendarError('予定を読み込めませんでした');
-    });
-    return () => { current = false; };
-  }, [assignmentList, calendarStatus, days, resume, today]);
+  const loadSchedule = useCallback((source: CalendarReadSource, dates: string[]) => {
+    if (!dates.length || !assignmentList || !calendarStatus) return;
+    const started = beginCalendarRead(cache.current, source, dates);
+    cache.current = started.cache;
+    let showError = true;
+    function finish(events: CalendarEvent[] | null) {
+      const next = finishCalendarRead(cache.current, started.request, events);
+      if (next === cache.current) return;
+      cache.current = next;
+      setSchedule(next.schedule);
+      if (events === null && showError) setCalendarError('予定を読み込めませんでした');
+    }
+    const readingEvents = calendarStatus === 'denied' ? Promise.resolve([]) : readEvents(dates, assignmentList, today);
+    void readingEvents.then(finish, () => finish(null));
+    return () => { showError = false; };
+  }, [assignmentList, calendarStatus, today]);
 
   useEffect(() => {
-    if (!assignmentList || !calendarStatus) return;
-    let current = true;
-    void readEvents([selected], assignmentList, today).then(events => {
-      if (current) setSchedule(previous => ({ ...previous, [selected]: events }));
-    }).catch(() => {
-      if (current) setCalendarError('予定を読み込めませんでした');
-    });
-    return () => { current = false; };
-  }, [assignmentList, calendarStatus, resume, selected, today]);
+    return loadSchedule('week', missingWeekDays(cache.current, days));
+  }, [days, loadSchedule, resume]);
+
+  useEffect(() => loadSchedule('selected', [selected]), [loadSchedule, resume, selected]);
 
   const update = useCallback((change: Update, optimistic = false): Promise<boolean> => {
     if (reading.current || !committed.current) return Promise.resolve(false);

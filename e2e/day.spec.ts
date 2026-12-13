@@ -92,6 +92,34 @@ test('b. 日付の切り替えで時系列と予定カードが変わる', async
   await expect(page.getByTestId('person-card')).toHaveCount(1);
 });
 
+test('日付を続けて選んでも予定カード・時系列・帯の点が同じ日の予定を示す', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await ready(page);
+  const cards = page.getByTestId('person-card');
+  const eventTitles = timeline(page).getByTestId(/^row-event\//).getByTestId('row-title');
+  // 日付の数字のすぐ後にある点は、項目の無い日に opacity が 0 になる。
+  const dot = (day: number) => date(page, day).getByText(String(day), { exact: true }).locator('xpath=following-sibling::*[1]');
+
+  await date(page, 7).click();
+  await date(page, 6).click();
+  await date(page, 7).click();
+  await expect(page.getByTestId('selected-day')).toHaveText('12月7日（月）');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.getByText('駅で待ち合わせ', { exact: true })).toBeVisible();
+  await expect(cards.getByText('1件', { exact: true })).toBeVisible();
+  await expect(eventTitles).toHaveText(['駅で待ち合わせ']);
+  await expect(dot(7)).toHaveCSS('opacity', '1');
+  await expect(dot(6)).toHaveCSS('opacity', '0');
+
+  await date(page, 6).click();
+  await expect(page.getByTestId('selected-day')).toHaveText('12月6日（日）');
+  await expect(cards).toHaveCount(0);
+  await expect(eventTitles).toHaveCount(0);
+  await expect(dot(6)).toHaveCSS('opacity', '0');
+  await expect(dot(7)).toHaveCSS('opacity', '1');
+});
+
 test('c. 完了の取り消し線とチェックが再読み込み後も残る', async ({ page }) => {
   await open(page);
   await completeRoutine(page);
