@@ -6,7 +6,7 @@ import { Background } from './atmosphere';
 import { missingCalendarAssignments } from './calendarAssignments';
 import {
   addDayItem, changeBagEvent, changeRoutineForDay, editDayItem, insertSamples, newDayItemId, removeDayItem,
-  setBagSkipped, timelineEntryOptions, toggleCompletion, type CompletableRow,
+  saveMeal, setBagSkipped, timelineEntryOptions, toggleCompletion, type CompletableRow,
 } from './dayMutations';
 import { dateLabel, dateStripPage, dateStripRange, dayKey, formatTime, isInDateStrip, localDate, minuteOfDay, weekdays } from './dates';
 import { Glass } from './glass';
@@ -418,11 +418,10 @@ export default function DayScreen() {
       {sheet?.kind === 'recipe' && (
         <Sheet title="レシピ" close={close} reduce={reduce}><RecipeContent meal={sheet.meal} /></Sheet>
       )}
-      {sheet?.kind === 'meal' && (
+      {sheet?.kind === 'meal' && data && (
         <Sheet title={sheet.meal.slot} close={close} reduce={reduce}>
-          <EditMeal meal={sheet.meal} reduce={reduce} save={meal => saveForSheet(previous => ({
-            ...previous, meals: { ...previous.meals, [mealKey(meal.day, meal.slot)]: meal },
-          }))} />
+          <EditMeal key={mealKey(sheet.meal.day, sheet.meal.slot)} meal={sheet.meal} meals={data.meals}
+            reduce={reduce} save={edit => saveForSheet(previous => saveMeal(previous, edit))} />
         </Sheet>
       )}
       {sheet?.kind === 'bag' && data && (

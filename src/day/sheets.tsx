@@ -4,11 +4,11 @@ import type { HostInstance, ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import type { DayItemFields } from './dayMutations';
+import { makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, type DayItemFields, type PreparedMeal } from './dayMutations';
 import { dateLabel, formatTime } from './dates';
 import { Glass, GlassScrim } from './glass';
-import type { Band, DayChange, DayItem, Meal, Minutes, Time, TimelineRow } from './model';
-import { Button } from './motion';
+import { mealKey, type Band, type DayChange, type DayData, type DayItem, type Meal, type Minutes, type Time, type TimelineRow } from './model';
+import { Button, Tap } from './motion';
 import { palette, styles } from './styles';
 import { TimePicker } from './TimePicker';
 
@@ -329,11 +329,12 @@ export function EditDayItem({ item, reduce, save, remove }: {
 export function RecipeContent({ meal }: { meal: Meal }) {
   const recipe = meal.recipe;
   if (!recipe) return null;
+  const minutes = recipePrepMinutes(meal);
   return (
     <>
       <Text style={styles.sub}>{dateLabel(meal.day)}　{meal.slot}</Text>
       <Text accessibilityRole="header" style={styles.heading}>{meal.dishes.join('＋')}</Text>
-      <Text style={styles.bodyText}>{`調理時間 約${recipe.minutes}分`}</Text>
+      {minutes !== undefined && <Text style={styles.bodyText}>{`調理時間 約${minutes}分`}</Text>}
       <Text accessibilityRole="header" style={styles.heading}>材料</Text>
       <View style={{ gap: 8 }}>
         {recipe.ingredients.map(([name, amount], index) => (
@@ -354,50 +355,68 @@ export function RecipeContent({ meal }: { meal: Meal }) {
   );
 }
 
-function lines(text: string) {
-  return text.split('\n').map(line => line.trim()).filter(Boolean);
-}
-
-export function EditMeal({ meal, reduce, save }: { meal: Meal; reduce: boolean; save: (meal: Meal) => Promise<boolean> }) {
+export function EditMeal({ meal, meals, reduce, save }: {
+  meal: Meal; meals: DayData['meals']; reduce: boolean; save: (edit: PreparedMeal) => Promise<boolean>;
+}) {
   const fields = useTimeFields(meal.time);
-  const [dishes, setDishes] = useState(meal.dishes.join('\n'));
-  const [prep, setPrep] = useState(meal.prepMinutes?.toString() ?? '');
-  const [note, setNote] = useState(meal.note ?? '');
-  const [ingredients, setIngredients] = useState(meal.recipe?.ingredients.map(item => item.join('：')).join('\n') ?? '');
-  const [steps, setSteps] = useState(meal.recipe?.steps.join('\n') ?? '');
-  const [recipeNote, setRecipeNote] = useState(meal.recipe?.note ?? '');
-  const [source, setSource] = useState(meal.recipe?.source ?? '');
+  const [draft, setDraft] = useState(() => makeMealDraft(meal, meal));
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-  const prepMinutes = prep.trim() ? Number(prep) : undefined;
-  const validPrep = prepMinutes === undefined || (Number.isInteger(prepMinutes) && prepMinutes > 0 && prepMinutes < 1440);
-  const validRecipe = !!lines(dishes).length && !!lines(ingredients).length && !!lines(steps).length;
-  function submit() {
-    if (!fields.parsed || !validPrep) return;
+  const [error, setError] = useState('');
+  function change(field: 'dishes' | 'prep' | 'note' | 'ingredients' | 'steps' | 'recipeNote' | 'source') {
+    return (text: string) => {
+      setDraft(previous => ({ ...previous, [field]: text }));
+      setError('');
+    };
+  }
+  async function submit() {
+    if (!fields.parsed || busy) return;
+    const result = prepareMeal({ ...draft, time: fields.parsed });
+    if ('error' in result) { setError(result.error); return; }
     setBusy(true);
-    const recipe = validRecipe ? {
-      ingredients: lines(ingredients).map((line): [string, string] => {
-        const [name, ...amount] = line.split('：');
-        return [name, amount.join('：')];
-      }),
-      steps: lines(steps), minutes: prepMinutes ?? meal.recipe?.minutes ?? 0, note: recipeNote, source,
-    } : undefined;
-    void save({ ...meal, time: fields.parsed, dishes: lines(dishes), prepMinutes, note, recipe }).then(ok => {
-      if (!ok) { setError(true); setBusy(false); }
-    });
+    if (!await save(result)) {
+      setError('変更を保存できませんでした');
+      setBusy(false);
+    }
+  }
+  if (choosing) {
+    const candidates = mealCopyCandidates(meals, meal.day);
+    return (
+      <>
+        <Button label="献立の入力に戻る" reduce={reduce} onPress={() => setChoosing(false)} />
+        {!candidates.length && <Text style={styles.sub}>写せる献立がありません</Text>}
+        {candidates.map(candidate => {
+          const when = `${dateLabel(candidate.day)}　${candidate.slot}`;
+          const dishes = candidate.dishes.join('＋');
+          return (
+            <Tap key={mealKey(candidate.day, candidate.slot)} label={`${when}　${dishes}`} reduce={reduce} onPress={() => {
+              setDraft(previous => makeMealDraft(previous, candidate));
+              setError('');
+              setChoosing(false);
+            }}>
+              <Glass small style={styles.personCard}>
+                <Text style={styles.sub}>{when}</Text>
+                <Text style={styles.rowTitle}>{dishes}</Text>
+              </Glass>
+            </Tap>
+          );
+        })}
+      </>
+    );
   }
   return (
     <>
-      <Field label="料理名（1行に1品）" value={dishes} onChange={setDishes} multiline />
+      <Button label="ほかの日の献立から写す" reduce={reduce} disabled={busy} onPress={() => setChoosing(true)} />
+      <Field label="料理名（1行に1品）" value={draft.dishes} onChange={change('dishes')} multiline />
       <TimeFields fields={fields} reduce={reduce} />
-      <Field label="調理時間（分）" value={prep} onChange={setPrep} numeric />
-      <Field label="メモ" value={note} onChange={setNote} multiline />
-      <Field label="材料（品名：分量）" value={ingredients} onChange={setIngredients} multiline />
-      <Field label="作り方（1行に1手順）" value={steps} onChange={setSteps} multiline />
-      <Field label="注意書き" value={recipeNote} onChange={setRecipeNote} multiline />
-      <Field label="出典" value={source} onChange={setSource} />
-      {error && <Text style={styles.alert}>変更を保存できませんでした</Text>}
-      <Button label="保存" primary reduce={reduce} disabled={!fields.parsed || !validPrep || busy} onPress={submit} />
+      <Field label="調理時間（分）" value={draft.prep} onChange={change('prep')} numeric />
+      <Field label="メモ" value={draft.note} onChange={change('note')} multiline />
+      <Field label="材料（品名：分量）" value={draft.ingredients} onChange={change('ingredients')} multiline />
+      <Field label="作り方（1行に1手順）" value={draft.steps} onChange={change('steps')} multiline />
+      <Field label="注意書き" value={draft.recipeNote} onChange={change('recipeNote')} multiline />
+      <Field label="出典" value={draft.source} onChange={change('source')} />
+      {!!error && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
+      <Button label="保存" primary reduce={reduce} disabled={!fields.parsed || busy} onPress={() => void submit()} />
     </>
   );
 }

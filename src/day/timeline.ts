@@ -100,10 +100,13 @@ export function buildTimeline(day: string, data: DayData, events: CalendarEvent[
   }
 
   mealSlots.forEach((slot, order) => {
-    const meal: Meal = data.meals[mealKey(day, slot)] ?? {
-      day, slot, dishes: [], time: exact([450, 720, 1110][order]),
+    const saved = data.meals[mealKey(day, slot)];
+    const defaults = data.settings.mealSlots[slot];
+    if (!saved && !defaults.enabled) return;
+    const meal: Meal = saved ?? {
+      day, slot, dishes: [], time: { ...defaults.time },
     };
-    const prep = meal.prepMinutes != null && meal.time.mode !== 'band'
+    const prep = meal.prepMinutes != null && meal.prepMinutes > 0 && meal.time.mode !== 'band'
       ? exact(meal.time.minute - meal.prepMinutes) : undefined;
     if (prep) rows.push({
       id: `prep/${slot}`, kind: 'prep', title: '調理スタート', time: prep, order,

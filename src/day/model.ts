@@ -22,7 +22,7 @@ export type DayRecord = {
 
 export type MealSlot = '朝食' | '昼食' | '夕食';
 export type Recipe = {
-  ingredients: [string, string][]; steps: string[]; minutes: number; note?: string; source?: string;
+  ingredients: [string, string][]; steps: string[]; minutes?: number; note?: string; source?: string;
 };
 export type Meal = {
   day: string; slot: MealSlot; time: Time; dishes: string[]; prepMinutes?: number;

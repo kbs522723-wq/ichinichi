@@ -4,10 +4,10 @@ import { missingCalendarAssignments } from './calendarAssignments';
 import type { CalendarList } from './calendarSource';
 import {
   addPerson, addRoutine, assignCalendar, editPerson, editRoutine, hasSampleItems, insertSamples, latestRoutineVersion,
-  moveRoutine, reassignCalendar, removePerson, removeRoutine, removeSamples, unassignCalendar,
+  moveRoutine, reassignCalendar, removePerson, removeRoutine, removeSamples, setMealSlot, unassignCalendar,
 } from './dayMutations';
 import { dayKey, formatTime, weekdays } from './dates';
-import type { DayData, Minutes, Person, RoutineTime, RoutineVersion } from './model';
+import type { DayData, MealSlot, Minutes, Person, RoutineTime, RoutineVersion } from './model';
 import { Button, Tap } from './motion';
 import { Field, Sheet, TimeFields, useTimeFields } from './sheets';
 import { palette, styles } from './styles';
@@ -15,11 +15,12 @@ import { palette, styles } from './styles';
 const sections = {
   people: '家族',
   routines: '繰り返しの項目',
+  mealSlots: '食事の枠',
   samples: '見本',
   calendars: 'カレンダーの割り当て',
 } as const;
 type Section = keyof typeof sections;
-type Page = { kind: 'menu' | Section } | { kind: 'person' | 'routine'; id?: string };
+type Page = { kind: 'menu' | Section } | { kind: 'person' | 'routine'; id?: string } | { kind: 'mealSlot'; slot: MealSlot };
 type Save = (change: (data: DayData, today: string) => DayData, onSaved?: () => void) => Promise<void>;
 type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
 
@@ -55,10 +56,12 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
     }
   };
 
-  const parent = page.kind === 'person' ? 'people' : page.kind === 'routine' ? 'routines' : 'menu';
+  const parent = page.kind === 'person' ? 'people' : page.kind === 'routine' ? 'routines'
+    : page.kind === 'mealSlot' ? 'mealSlots' : 'menu';
   const title = page.kind === 'menu' ? '設定'
     : page.kind === 'person' ? page.id ? '家族を変える' : '家族を足す'
     : page.kind === 'routine' ? page.id ? '繰り返しを変える' : '繰り返しの項目を登録する'
+    : page.kind === 'mealSlot' ? `${page.slot}の枠`
     : sections[page.kind];
   const person = page.kind === 'person' ? data.people.find(item => item.id === page.id) : undefined;
   const assigned = !!person && data.assignments.some(item => item.personId === person.id);
@@ -140,6 +143,24 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
             if (id) void save((previous, date) => removeRoutine(previous, date, id), () => open({ kind: 'routines' }));
           }} />
       )}
+      {page.kind === 'mealSlots' && (
+        <View>
+          {(Object.keys(data.settings.mealSlots) as MealSlot[]).map(slot => {
+            const setting = data.settings.mealSlots[slot];
+            const detail = `${setting.enabled ? '使う' : '使わない'}　${timeLabel(setting.time)}`;
+            return (
+              <SettingsRow key={slot} label={`${slot}の枠、${detail}`} reduce={reduce} onPress={() => open({ kind: 'mealSlot', slot })}>
+                <Text style={styles.rowTitle}>{slot}</Text>
+                <Text style={styles.sub}>{detail}</Text>
+              </SettingsRow>
+            );
+          })}
+        </View>
+      )}
+      {page.kind === 'mealSlot' && (
+        <MealSlotForm key={page.slot} setting={data.settings.mealSlots[page.slot]} busy={busy} reduce={reduce}
+          submit={setting => void save(previous => setMealSlot(previous, page.slot, setting), () => open({ kind: 'mealSlots' }))} />
+      )}
       {page.kind === 'samples' && (
         <View style={styles.wrap}>
           {hasSampleItems(data)
@@ -152,6 +173,26 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, close
       )}
       {error !== '' && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
     </Sheet>
+  );
+}
+
+type SlotSetting = DayData['settings']['mealSlots'][MealSlot];
+
+function MealSlotForm({ setting, busy, reduce, submit }: {
+  setting: SlotSetting; busy: boolean; reduce: boolean; submit: (setting: SlotSetting) => void;
+}) {
+  const [enabled, setEnabled] = useState(setting.enabled);
+  const time = useTimeFields(setting.time);
+  return (
+    <>
+      <View style={styles.wrap}>
+        <Button label="使う" selected={enabled} reduce={reduce} onPress={() => setEnabled(true)} />
+        <Button label="使わない" selected={!enabled} reduce={reduce} onPress={() => setEnabled(false)} />
+      </View>
+      <TimeFields fields={time} reduce={reduce} />
+      <Button label="保存" primary reduce={reduce} disabled={busy || !time.parsed}
+        onPress={() => { if (time.parsed) submit({ enabled, time: time.parsed }); }} />
+    </>
   );
 }
 

@@ -1,7 +1,7 @@
 import { missingCalendarAssignments, type ListedCalendar } from './calendarAssignments';
 import type { CalendarList, ReadCalendarEvent } from './calendarSource';
 import { offsetDay } from './dates';
-import { type DayChange, type DayData, type DayItem, type Person, type RoutineVersion, hasChange, mealKey, recordKey } from './model';
+import { type DayChange, type DayData, type DayItem, type Meal, type MealSlot, type Person, type RoutineVersion, hasChange, mealKey, recordKey } from './model';
 import { sampleItems } from './sample';
 import { buildTimeline, dayItemRowId, newBagRecord, routineRecord, type DayTimelineRow } from './timeline';
 
@@ -125,6 +125,83 @@ export function removeDayItem(data: DayData, day: string, id: string): DayData {
   const dayItems = { ...data.dayItems };
   delete dayItems[id];
   return { ...data, dayItems, timer: stopRowTimer(data.timer, day, dayItemRowId(id)) };
+}
+
+export function setMealSlot(data: DayData, slot: MealSlot, setting: DayData['settings']['mealSlots'][MealSlot]): DayData {
+  const mealSlots = { ...data.settings.mealSlots, [slot]: { enabled: setting.enabled, time: { ...setting.time } } };
+  return { ...data, settings: { ...data.settings, mealSlots } };
+}
+
+function lines(text: string): string[] {
+  return text.split('\n').map(line => line.trim()).filter(Boolean);
+}
+
+const copySlotOrder: Record<MealSlot, number> = { 夕食: 0, 昼食: 1, 朝食: 2 };
+
+export function mealCopyCandidates(meals: DayData['meals'], destinationDay: string): Meal[] {
+  const ordered = Object.values(meals).filter(meal => meal.day !== destinationDay)
+    .sort((a, b) => b.day.localeCompare(a.day) || copySlotOrder[a.slot] - copySlotOrder[b.slot]);
+  const result: Meal[] = [];
+  const seen = new Set<string>();
+  for (const meal of ordered) {
+    const dishes = meal.dishes.map(dish => dish.trim()).filter(Boolean);
+    const key = JSON.stringify(dishes);
+    if (!dishes.length || seen.has(key)) continue;
+    seen.add(key);
+    result.push(meal);
+    if (result.length === 30) break;
+  }
+  return result;
+}
+
+export function makeMealDraft(destination: Pick<Meal, 'day' | 'slot' | 'time' | 'note'>, source: Meal) {
+  const recipe = source.recipe;
+  return {
+    copied: source.day !== destination.day,
+    day: destination.day, slot: destination.slot, time: { ...destination.time }, note: destination.note ?? '',
+    dishes: source.dishes.join('\n'), prep: source.prepMinutes?.toString() ?? '',
+    ingredients: recipe?.ingredients.map(pair => pair.join('：')).join('\n') ?? '',
+    steps: recipe?.steps.join('\n') ?? '', recipeNote: recipe?.note ?? '', source: recipe?.source ?? '',
+    recipeMinutes: recipe?.minutes !== undefined && recipe.minutes > 0 ? recipe.minutes : undefined,
+  };
+}
+
+export type PreparedMeal = { meal: Meal; copied: boolean };
+
+export function prepareMeal(draft: ReturnType<typeof makeMealDraft>): PreparedMeal | { error: string } {
+  const dishes = lines(draft.dishes);
+  if (!dishes.length) return { error: '料理名を1品以上入れてください' };
+  const prepMinutes = draft.prep.trim() ? Number(draft.prep) : undefined;
+  if (prepMinutes !== undefined && (!Number.isInteger(prepMinutes) || prepMinutes <= 0 || prepMinutes >= 1440)) {
+    return { error: '調理時間は1〜1439分で入れてください' };
+  }
+  const meal: Meal = { day: draft.day, slot: draft.slot, time: { ...draft.time }, note: draft.note, dishes, prepMinutes };
+  if (![draft.ingredients, draft.steps, draft.recipeNote, draft.source].some(text => text.trim())) return { meal, copied: draft.copied };
+  const ingredients = lines(draft.ingredients).map((line): [string, string] => {
+    const [name, ...amount] = line.split('：');
+    return [name.trim(), amount.join('：')];
+  });
+  const steps = lines(draft.steps);
+  if (!ingredients.length || ingredients.some(([name]) => !name) || !steps.length) {
+    return { error: '材料と作り方を1行以上入れてください' };
+  }
+  meal.recipe = { ingredients, steps, minutes: draft.recipeMinutes, note: draft.recipeNote, source: draft.source };
+  return { meal, copied: draft.copied };
+}
+
+export function recipePrepMinutes(meal: Meal): number | undefined {
+  if (meal.prepMinutes !== undefined && meal.prepMinutes > 0) return meal.prepMinutes;
+  const minutes = meal.recipe?.minutes;
+  return minutes !== undefined && minutes > 0 ? minutes : undefined;
+}
+
+export function saveMeal(data: DayData, { meal, copied }: PreparedMeal): DayData {
+  const key = mealKey(meal.day, meal.slot);
+  const previous = data.meals[key];
+  const replacedDishes = copied && previous && (previous.dishes.length !== meal.dishes.length
+    || previous.dishes.some((dish, index) => dish !== meal.dishes[index]));
+  const prepCompletedAt = replacedDishes ? undefined : previous?.prepCompletedAt;
+  return { ...data, meals: { ...data.meals, [key]: { ...meal, prepCompletedAt } } };
 }
 
 export function toggleCompletion(data: DayData, day: string, row: CompletableRow, at: number): DayData {

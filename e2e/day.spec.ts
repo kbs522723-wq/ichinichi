@@ -160,6 +160,130 @@ test('g. レシピのシートを開いて閉じる', async ({ page }) => {
   await closeRecipe(page);
 });
 
+test('使わない朝食の枠は、登録済みの日だけ残る', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.getByTestId('sheet-panel');
+  await panel.getByRole('button', { name: '食事の枠' }).click();
+  await panel.getByRole('button', { name: /^朝食の枠/ }).click();
+  await panel.getByRole('button', { name: '使わない' }).click();
+  await panel.getByRole('button', { name: '目安' }).click();
+  await panel.getByRole('textbox', { name: '時刻（HH:MM）' }).fill('08:10');
+  await panel.getByRole('button', { name: '保存' }).click();
+  await expect(panel.getByRole('button', { name: /^朝食の枠、使わない.*08:10ごろ/ })).toBeVisible();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  const breakfast = page.getByTestId('row-meal/朝食');
+  await expect(breakfast.getByText('りんごのオートミール')).toBeVisible();
+  await date(page, 6).click();
+  await expect(breakfast).toHaveCount(0);
+  await page.reload();
+  await expect(breakfast.getByText('りんごのオートミール')).toBeVisible();
+  await expect(breakfast.getByText('07:30')).toBeVisible();
+  await date(page, 6).click();
+  await expect(breakfast).toHaveCount(0);
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await panel.getByRole('button', { name: '食事の枠' }).click();
+  await panel.getByRole('button', { name: /^朝食の枠/ }).click();
+  await panel.getByRole('button', { name: '使う', exact: true }).click();
+  await panel.getByRole('button', { name: '保存' }).click();
+  await expect(panel.getByRole('button', { name: /^朝食の枠、使う.*08:10ごろ/ })).toBeVisible();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await expect(breakfast.getByText('08:10')).toBeVisible();
+  await expect(breakfast.getByText('ごろ')).toBeVisible();
+});
+
+test('空の夕食に調理時間なしのレシピを登録し、材料と作り方を読んで元の位置に戻る', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openWithoutItems(page);
+  await date(page, 6).click();
+  const dinner = page.getByTestId('row-meal/夕食');
+  await dinner.getByRole('button', { name: '夕食を編集' }).click();
+  const panel = page.getByTestId('sheet-panel');
+  const save = panel.getByRole('button', { name: '保存' });
+  await panel.getByRole('textbox', { name: '料理名（1行に1品）' }).fill('野菜のおかゆ');
+  const ingredients = panel.getByRole('textbox', { name: '材料（品名：分量）' });
+  await ingredients.fill('米：1合');
+  await save.click();
+  await expect(panel.getByRole('alert')).toHaveText('材料と作り方を1行以上入れてください');
+  await expect(ingredients).toHaveValue('米：1合');
+  await panel.getByRole('textbox', { name: '作り方（1行に1手順）' }).fill('鍋で炊く。');
+  await save.click();
+  const recipe = dinner.getByRole('button', { name: 'レシピを見る' });
+  await expect(dinner.getByText('野菜のおかゆ')).toBeVisible();
+  await recipe.scrollIntoViewIfNeeded();
+  const scrollTop = () => page.getByTestId('day-scroll').evaluate(element => element.scrollTop);
+  const before = await scrollTop();
+  expect(before).toBeGreaterThan(0);
+  await recipe.click();
+  await expect(panel.getByRole('heading', { name: '野菜のおかゆ' })).toBeVisible();
+  await expect(panel.getByText('米', { exact: true })).toBeVisible();
+  await expect(panel.getByText('鍋で炊く。')).toBeVisible();
+  await expect(panel.getByText(/調理時間|約0分/)).toHaveCount(0);
+  await closeRecipe(page);
+  await expect(recipe).toBeInViewport();
+  await expect.poll(scrollTop).toBe(before);
+});
+
+test('別の日の夕食を昼食に写し、保存後に料理名と材料を変えても元の夕食は保たれる', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await date(page, 6).click();
+  const lunch = page.getByTestId('row-meal/昼食');
+  const edit = lunch.getByRole('button', { name: '昼食を編集' });
+  const panel = page.getByTestId('sheet-panel');
+  const copy = panel.getByRole('button', { name: 'ほかの日の献立から写す' });
+  const original = panel.getByRole('button', { name: /12月4日（金）.*夕食.*さばのレモン焼き/ });
+  const dishes = panel.getByRole('textbox', { name: '料理名（1行に1品）' });
+  const time = panel.getByRole('textbox', { name: '時刻（HH:MM）' });
+  const note = panel.getByRole('textbox', { name: 'メモ', exact: true });
+  const ingredients = panel.getByRole('textbox', { name: '材料（品名：分量）' });
+  const save = panel.getByRole('button', { name: '保存' });
+  await edit.click();
+  await copy.click();
+  await expect(original.getByText('12月4日（金）　夕食', { exact: true })).toBeVisible();
+  const bounds = (await original.boundingBox())!;
+  expect(bounds.width).toBeGreaterThanOrEqual(44);
+  expect(bounds.height).toBeGreaterThanOrEqual(44);
+  await original.click();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await edit.click();
+  await expect(dishes).toHaveValue('');
+  await time.fill('13:10');
+  await note.fill('昼のお弁当');
+  await copy.click();
+  await original.click();
+  await expect(time).toHaveValue('13:10');
+  await expect(note).toHaveValue('昼のお弁当');
+  await expect(dishes).toHaveValue('さばのレモン焼き\n焼きじゃがいも');
+  await save.click();
+  await expect(lunch.getByText('さばのレモン焼き＋焼きじゃがいも')).toBeVisible();
+  const prepDone = page.getByTestId('row-prep/昼食').getByRole('checkbox', { name: '調理スタートの完了' });
+  await prepDone.click();
+  await expect(prepDone).toBeChecked();
+  await edit.click();
+  await dishes.fill('昼の焼き魚');
+  await ingredients.fill('魚：1切れ');
+  await save.click();
+  await expect(lunch.getByText('昼の焼き魚')).toBeVisible();
+  await page.reload();
+  const dinner = page.getByTestId('row-meal/夕食');
+  await expect(dinner.getByText('さばのレモン焼き＋焼きじゃがいも')).toBeVisible();
+  await dinner.getByRole('button', { name: '夕食を編集' }).click();
+  await expect(ingredients).toHaveValue(/^さば：2切れ/);
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await date(page, 6).click();
+  await expect(lunch.getByText('昼の焼き魚')).toBeVisible();
+  await expect(prepDone).toBeChecked();
+  await edit.click();
+  await expect(ingredients).toHaveValue('魚：1切れ');
+  await copy.click();
+  await original.click();
+  await save.click();
+  await expect(lunch.getByText('さばのレモン焼き＋焼きじゃがいも')).toBeVisible();
+  await expect(prepDone).not.toBeChecked();
+});
+
 test('レシピのシートは下にドラッグして閉じられる', async ({ page }) => {
   await open(page);
   await openRecipe(page);
@@ -208,7 +332,7 @@ const allowedText = new Set([
   'さばを皮目から焼き、裏返して中まで火を通す。', '皿に盛り、レモンを添える。',
   'さばのレモン焼き', '焼きじゃがいも', 'さば：2切れ', 'じゃがいも：2個', 'レモン：1/2個', 'オリーブ油：大さじ1',
   'この日だけ編集', '題名', '時刻の指定', '時刻', '目安', '時間帯', '時刻（HH:MM）', 'メモ', '保存', 'この日だけ休む',
-  '料理名（1行に1品）', '調理時間（分）', '材料（品名：分量）', '作り方（1行に1手順）', '注意書き', '出典',
+  'ほかの日の献立から写す', '料理名（1行に1品）', '調理時間（分）', '材料（品名：分量）', '作り方（1行に1手順）', '注意書き', '出典',
   '外出の予定', '14:30 青空市へ行く', '09:30 図書館で本を返す', 'この日は表示しない',
 ]);
 const allowedFormats = [
@@ -308,9 +432,7 @@ test('今日ボタンは今日の表示中だけ無効になる', async ({ page 
   await expect(today).toBeDisabled();
 });
 
-test('食事だけの日でも登録の入口を開き、その日だけの項目を追加・編集・完了・削除できる', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+async function openWithoutItems(page: Page) {
   await open(page);
   await ready(page);
   await page.evaluate(() => {
@@ -319,6 +441,12 @@ test('食事だけの日でも登録の入口を開き、その日だけの項�
     localStorage.setItem(key, JSON.stringify({ ...data, routines: [], versions: [], bagItems: [], meals: {} }));
   });
   await page.reload();
+}
+
+test('食事だけの日でも登録の入口を開き、その日だけの項目を追加・編集・完了・削除できる', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openWithoutItems(page);
   await date(page, 6).click();
   await expect(page.getByTestId('selected-day')).toHaveText('12月6日（日）');
   await expect(timeline(page).getByTestId('row-title')).toHaveText(['朝食', '昼食', '夕食']);
