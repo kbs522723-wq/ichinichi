@@ -1,7 +1,7 @@
 import { localDate, offsetDay } from '../dates';
 import { addBagItem, addDayItem, moveBagItem, removeBagItem, setBagLeadMinutes, setBagSkipped } from '../dayMutations';
 import { type CalendarEvent, type DayData, recordKey } from '../model';
-import { sampleEvents, starterData } from '../sample';
+import { sampleEvents, demoData } from '../sample';
 import { startTimer } from '../timer';
 import { bagCount, buildTimeline, dayHasItems, dayItemRowId, exact, getTimerName, routineRecord } from '../timeline';
 
@@ -10,7 +10,7 @@ const day = '2026-12-04';
 test('12月7日に足した項目はその日の同時刻の繰り返しの後に登録順で並ぶ', () => {
   const target = '2026-12-07';
   const fields = { kind: 'routine', time: { mode: 'exact', minute: 425 } } as const;
-  const first = addDayItem(starterData(day), target, 'item-1', { ...fields, title: '試しの項目1', timer: 15 });
+  const first = addDayItem(demoData(day), target, 'item-1', { ...fields, title: '試しの項目1', timer: 15 });
   const data = addDayItem(first, target, 'item-2', { ...fields, title: '試しの項目2' });
   const sameTime = buildTimeline(target, data, []).rows.filter(row => row.time.mode === 'exact' && row.time.minute === 425);
   expect(sameTime.map(row => row.title)).toEqual(['カーテンを開ける', '試しの項目1', '試しの項目2']);
@@ -24,7 +24,7 @@ test('12月7日に足した項目はその日の同時刻の繰り返しの後�
 });
 
 test('タイマー名は番号と日付が一致するその日だけの項目の題名を使う', () => {
-  const data = addDayItem(starterData(day), day, 'item-1', {
+  const data = addDayItem(demoData(day), day, 'item-1', {
     title: '試しの項目', kind: 'routine', time: exact(425), timer: 10,
   });
   const timer = startTimer(day, dayItemRowId('item-1'), 10, 'countdown', 10);
@@ -34,7 +34,7 @@ test('タイマー名は番号と日付が一致するその日だけの項目�
 });
 
 test('繰り返しのタイマー名は対象日の変更、当時の題名の順に読み、未知の行種別は共通名にする', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const timer = startTimer(day, 'routine/curtains', 10, 'countdown', 10);
   const row = buildTimeline(day, data, []).rows.find(row => row.id === timer.rowId);
   if (row?.kind !== 'routine') throw new Error('Expected a routine');
@@ -49,7 +49,7 @@ test('繰り返しのタイマー名は対象日の変更、当時の題名の�
 
 test('休みにしただけの繰り返しがあっても帯に点を付けない', () => {
   const target = offsetDay(day, 2);
-  const data = starterData(day);
+  const data = demoData(day);
   const row = buildTimeline(target, data, []).rows.find(row => row.kind === 'routine')!;
   const record = { ...routineRecord(data, target, row), skipped: true };
   data.records[recordKey(target, row.routineId)] = record;
@@ -63,7 +63,7 @@ function stamp(date: string, hour: number, minute = 0) {
 }
 
 test('時刻順、同じ時刻の優先順、時間帯だけの行の順で組み立てる', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const events: CalendarEvent[] = [...sampleEvents(day, day), {
     id: 'same-time', personId: 'mugi', start: stamp(day, 7, 30), end: stamp(day, 8),
     title: '同じ時刻の予定', allDay: false,
@@ -89,14 +89,14 @@ test('終日と日付をまたぐ予定を予定カードと時系列に振り�
     range('all-day', stamp(day, 0), stamp(next, 0), true),
     range('starts-today', stamp(day, 22), stamp(next, 1)),
   ];
-  const timeline = buildTimeline(day, starterData(day), events);
+  const timeline = buildTimeline(day, demoData(day), events);
   expect(timeline.cards.map(event => event.id)).toEqual(['all-day', 'continued', 'starts-today']);
   expect(timeline.candidates.map(event => event.id)).toEqual(['starts-today']);
   expect(timeline.rows.filter(row => row.kind === 'event').map(row => row.title)).toEqual(['starts-today']);
 });
 
 test('題名と時刻とメモの変更はその日だけに反映し、日の点を付ける', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const next = offsetDay(day, 2);
   const row = buildTimeline(next, data, []).rows.find(row => row.id === 'routine/curtains');
   if (row?.kind !== 'routine') throw new Error('Expected a routine');
@@ -110,7 +110,7 @@ test('題名と時刻とメモの変更はその日だけに反映し、日の�
 });
 
 test('予定が動くと相対時刻も動き、操作後は予定が消えても固定時刻が残る', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const early: CalendarEvent = {
     id: 'early', personId: 'self', title: '早朝の予定', start: stamp(day, 0, 15), end: stamp(day, 1), allDay: false,
   };
@@ -128,7 +128,7 @@ test('予定が動くと相対時刻も動き、操作後は予定が消えて�
 });
 
 test.each([0, 10, 30] as const)('未操作の日は本人の最初の予定の%d分前に持ち物の確認を1件出す', minutes => {
-  const data = setBagLeadMinutes(starterData(day), minutes);
+  const data = setBagLeadMinutes(demoData(day), minutes);
   const events = sampleEvents(day, day);
   const rows = buildTimeline(day, data, events).rows.filter(row => row.kind === 'bag');
   expect(rows).toHaveLength(1);
@@ -138,12 +138,12 @@ test.each([0, 10, 30] as const)('未操作の日は本人の最初の予定の%d
 
 test('持ち物の確認が前日にかかるときは当日の0時に出す', () => {
   const event = { ...sampleEvents(day, day)[0], start: stamp(day, 0, 5), end: stamp(day, 1) };
-  const data = setBagLeadMinutes(starterData(day), 30);
+  const data = setBagLeadMinutes(demoData(day), 30);
   expect(buildTimeline(day, data, [event]).rows.find(row => row.kind === 'bag')?.time).toEqual(exact(0));
 });
 
 test('チェックを始めた日は設定で分数・品物・順番を変えても時刻・品物・件数を保つ', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const events = sampleEvents(day, day);
   const bag = buildTimeline(day, data, events).rows.find(row => row.kind === 'bag')!;
   const checked = [bag.items[0].id];
@@ -161,7 +161,7 @@ test('チェックを始めた日は設定で分数・品物・順番を変え�
 });
 
 test('品物を全部消すと未操作の日は行が消え、出さないにした日は休みにした項目から戻せる', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const events = sampleEvents(day, day);
   const bag = buildTimeline(day, data, events).rows.find(row => row.kind === 'bag')!;
   const hidden = setBagSkipped(data, day, bag, true);
@@ -180,7 +180,7 @@ test('品物を全部消すと未操作の日は行が消え、出さないに�
 });
 
 test('始めた時点の品物が0件なら、設定に品物があっても行を出さない', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const events = sampleEvents(day, day);
   const bag = buildTimeline(day, data, events).rows.find(row => row.kind === 'bag')!;
   const saved = { ...data, bags: { [day]: { ...bag.record, items: [] } } };
@@ -188,7 +188,7 @@ test('始めた時点の品物が0件なら、設定に品物があっても行�
 });
 
 test('持ち物の件数は品物の写しを使い、基準の予定が消えても表示を保つ', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const row = buildTimeline(day, data, sampleEvents(day, day)).rows.find(row => row.kind === 'bag');
   if (row?.kind !== 'bag') throw new Error('Expected a bag');
   expect(row.items).toHaveLength(5);

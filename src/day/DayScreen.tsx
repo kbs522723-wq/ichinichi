@@ -5,7 +5,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { Background } from './atmosphere';
 import { missingCalendarAssignments } from './calendarAssignments';
 import {
-  addDayItem, changeBagEvent, changeRoutineForDay, editDayItem, insertSamples, newDayItemId, removeDayItem,
+  addDayItem, changeBagEvent, changeRoutineForDay, completeOnboarding, editDayItem, insertSamples, newDayItemId, removeDayItem,
   saveMeal, setBagSkipped, timelineEntryOptions, toggleCompletion, type CompletableRow,
 } from './dayMutations';
 import { dateLabel, dateStripPage, dateStripRange, dayKey, formatTime, isInDateStrip, localDate, minuteOfDay, weekdays } from './dates';
@@ -13,6 +13,7 @@ import { Glass } from './glass';
 import { type CalendarEvent, type DayChange, type DayData, type DayItem, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
 import { Button, CheckMark, Completion, DaySelection, EditButton, Enter, Skeleton, Tap, useLessMotion } from './motion';
 import { askForTimerNotifications } from './notifications';
+import { OnboardingSheet } from './OnboardingSheet';
 import { readEvents } from './calendarSource';
 import { CalendarAccess, SettingsSheet } from './SettingsSheet';
 import { EditDayItem, EditMeal, EditRoutine, RecipeContent, Sheet } from './sheets';
@@ -404,6 +405,10 @@ export default function DayScreen() {
           )}
         </View>
       </ScrollView>
+      {data && !data.settings.onboardingComplete && (
+        <OnboardingSheet status={calendars?.status} refresh={state.refreshCalendars} reduce={reduce}
+          finish={() => update(completeOnboarding)} />
+      )}
       {sheet?.kind === 'routine' && (
         <Sheet title="この日だけ編集" close={close} reduce={reduce}>
           <EditRoutine key={`${sheet.day}/${sheet.row.id}`} row={sheet.row} reduce={reduce} save={change => changeRoutine(sheet.day, sheet.row, change)}

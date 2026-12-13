@@ -29,6 +29,16 @@ export function sampleItems(today: string, prefix = ''): Pick<DayData, 'routines
 }
 
 export function starterData(today: string): DayData {
+  return {
+    people: [{ id: 'self', name: '自分', self: true, color: '#285b45' }],
+    ...sampleItems(today),
+    assignments: [], records: {}, meals: {}, bags: {}, timer: null,
+    dayItems: {}, settings: defaultSettings(),
+  };
+}
+
+export function demoData(today: string): DayData {
+  const data = starterData(today);
   const meals: Meal[] = [
     { day: today, slot: '朝食', time: { mode: 'approx', minute: 450 }, dishes: ['りんごのオートミール'] },
     { day: today, slot: '昼食', time: { mode: 'exact', minute: 735 }, dishes: ['きのこのおにぎり'] },
@@ -36,15 +46,12 @@ export function starterData(today: string): DayData {
     { day: offsetDay(today, 1), slot: '夕食', time: { mode: 'band', band: '夜' }, dishes: ['豆腐のそぼろ丼'] },
   ];
   return {
+    ...data,
     people: [
-      { id: 'self', name: '自分', self: true, color: '#285b45' },
+      ...data.people,
       { id: 'mugi', name: 'むぎ', self: false, color: '#688375' },
     ],
-    assignments: [],
-    ...sampleItems(today),
-    records: {}, meals: Object.fromEntries(meals.map(meal => [mealKey(meal.day, meal.slot), meal])),
-    bags: {}, timer: null,
-    dayItems: {}, settings: defaultSettings(),
+    meals: Object.fromEntries(meals.map(meal => [mealKey(meal.day, meal.slot), meal])),
   };
 }
 

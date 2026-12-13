@@ -1,13 +1,13 @@
 import { makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, saveMeal, setMealSlot } from '../dayMutations';
 import { offsetDay } from '../dates';
 import { mealKey, type DayData, type Meal, type MealSlot } from '../model';
-import { starterData } from '../sample';
+import { demoData } from '../sample';
 import { buildTimeline, exact } from '../timeline';
 
 const day = '2026-12-04';
 const tomorrow = offsetDay(day, 1);
 const dinnerKey = mealKey(day, '夕食');
-const emptyData = (): DayData => ({ ...starterData(day), meals: {} });
+const emptyData = (): DayData => ({ ...demoData(day), meals: {} });
 
 function mealRow(data: DayData, date = day, slot: MealSlot = '夕食') {
   const row = buildTimeline(date, data, []).rows.find(item => item.id === `meal/${slot}`);
@@ -61,7 +61,7 @@ test('調理時間なしでは食事だけにレシピの入口が付き、入�
 });
 
 test('旧レシピの正の時間を保持し、食事の調理時間があれば優先する。旧値の0は再保存しない', () => {
-  const meal = starterData(day).meals[dinnerKey];
+  const meal = demoData(day).meals[dinnerKey];
   const legacy = { ...meal, prepMinutes: undefined };
   expect(recipePrepMinutes(prepared(makeMealDraft(legacy, legacy)).meal)).toBe(25);
   expect(recipePrepMinutes({ ...legacy, prepMinutes: 12 })).toBe(12);
@@ -74,7 +74,7 @@ test.each([
   { ingredients: '　' }, { steps: '\n' }, { ingredients: '', steps: '', recipeNote: '注意' },
   { ingredients: '', steps: '', source: '自分の記録' },
 ])('レシピが書きかけなら保存用の献立を返さず入力を保つ %j', partial => {
-  const meal = starterData(day).meals[dinnerKey];
+  const meal = demoData(day).meals[dinnerKey];
   const draft = { ...makeMealDraft(meal, meal), ...partial };
   const before = { ...draft };
   expect(prepareMeal(draft)).toEqual({ error: '材料と作り方を1行以上入れてください' });
@@ -82,7 +82,7 @@ test.each([
 });
 
 test('レシピの4欄をすべて空にすると登録済みのレシピを外せる。料理名は必須', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const meal = data.meals[dinnerKey];
   const draft = { ...makeMealDraft(meal, meal), ingredients: ' ', steps: '\n', recipeNote: '', source: '' };
   expect(saveMeal(data, prepared(draft)).meals[dinnerKey].recipe).toBeUndefined();
@@ -103,7 +103,7 @@ test('候補は宛先以外の料理名のある献立を日付の降順に並�
 });
 
 test('写した下書きは宛先の時刻とメモを保つ。保存後も料理とレシピは日ごとに独立する', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const source = { ...data.meals[dinnerKey], note: '元の日のメモ', prepCompletedAt: 10 };
   source.recipe = { ingredients: [['米', '1合']], steps: ['炊く'], minutes: 25, note: '弱火', source: '自分の記録' };
   const destination = { ...data.meals[mealKey(tomorrow, '夕食')], note: '翌日のメモ', prepCompletedAt: 20 };
@@ -133,7 +133,7 @@ test('写した下書きは宛先の時刻とメモを保つ。保存後も料�
 });
 
 test('料理を変えずにメモだけ編集すると、宛先の調理完了時刻を保つ', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const meal = { ...data.meals[dinnerKey], prepCompletedAt: 42 };
   data.meals[dinnerKey] = meal;
   const edited = prepared({ ...makeMealDraft(meal, meal), note: '夕食のメモ' });
@@ -141,7 +141,7 @@ test('料理を変えずにメモだけ編集すると、宛先の調理完了�
 });
 
 test('写す操作をせずに料理名の誤字を直すと、調理完了時刻を保つ', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const meal = { ...data.meals[dinnerKey], dishes: ['焼きさは'], prepCompletedAt: 42 };
   data.meals[dinnerKey] = meal;
   const edit = prepared({ ...makeMealDraft(meal, meal), dishes: '焼きさば' });
@@ -153,7 +153,7 @@ test.each([
   { name: '同じ料理名を写すと宛先の完了を保つ', sourceDish: '焼きさば', finalDish: '焼きさば', expected: 42 },
   { name: '写した後に元の料理名に戻して保存すると完了を保つ', sourceDish: '炊き込みごはん', finalDish: '焼きさば', expected: 42 },
 ])('$name', ({ sourceDish, finalDish, expected }) => {
-  const data = starterData(day);
+  const data = demoData(day);
   const destination = { ...data.meals[dinnerKey], dishes: ['焼きさば'], prepCompletedAt: 42 };
   data.meals[dinnerKey] = destination;
   const source = { ...destination, day: tomorrow, dishes: [sourceDish], prepCompletedAt: 15 };
@@ -163,7 +163,7 @@ test.each([
 });
 
 test('候補は新しい日を先にし、同じ日は登録順にかかわらず夕食・昼食・朝食の順にする', () => {
-  const data = starterData(day);
+  const data = demoData(day);
   const earlierDinner = { ...data.meals[dinnerKey], day: offsetDay(day, -1), dishes: ['おでん'] };
   const entries = [data.meals[mealKey(day, '昼食')], earlierDinner, data.meals[mealKey(day, '朝食')], data.meals[dinnerKey]];
   const meals = Object.fromEntries(entries.map(meal => [mealKey(meal.day, meal.slot), meal]));

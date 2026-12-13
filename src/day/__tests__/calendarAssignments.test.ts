@@ -1,7 +1,7 @@
 import { missingCalendarAssignments } from '../calendarAssignments';
 import { listCalendars, readEvents, type CalendarList } from '../calendarSource';
 import { assignCalendar, reassignCalendar, unassignCalendar } from '../dayMutations';
-import { starterData } from '../sample';
+import { demoData } from '../sample';
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo-calendar', () => ({
@@ -12,7 +12,7 @@ jest.mock('expo-calendar', () => ({
 
 const api = jest.requireMock('expo-calendar') as Record<string, jest.Mock>;
 const day = '2026-12-07';
-const initial = starterData(day);
+const initial = demoData(day);
 const old = { id: 'old', name: '学校' };
 const replacement = { id: 'new', name: '学校' };
 const other = { id: 'other', name: '外出' };

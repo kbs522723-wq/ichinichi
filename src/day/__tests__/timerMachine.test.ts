@@ -1,6 +1,6 @@
 import { addDayItem, changeRoutineForDay, editDayItem, editRoutine, removeDayItem, removeRoutine, toggleCompletion } from '../dayMutations';
 import type { Timer } from '../model';
-import { starterData } from '../sample';
+import { demoData } from '../sample';
 import { buildTimeline } from '../timeline';
 import { changeTimerMode, needsTimerSwitchConfirmation, pauseTimer, reconcileTimer, resumeTimer, selectTimerLength, startTimer, stopTimer, timerMs } from '../timer';
 
@@ -111,7 +111,7 @@ test.each([running, paused, finished])('対象の完了・休み・削除・タ�
   const day = target.day;
   const now = end + 2;
   const fields = { title: '支度', time: { mode: 'band', band: '朝' }, kind: 'routine' } as const;
-  const data = addDayItem({ ...starterData(day), timer }, day, 'book', { ...fields, timer: 10 });
+  const data = addDayItem({ ...demoData(day), timer }, day, 'book', { ...fields, timer: 10 });
   const rows = buildTimeline(day, data, []).rows;
   const routine = rows.find(row => row.id === target.rowId);
   const item = rows.find(row => row.id === other.rowId);

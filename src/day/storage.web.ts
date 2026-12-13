@@ -1,5 +1,5 @@
 import { defaultSettings, type DayData } from './model';
-import { starterData } from './sample';
+import { demoData } from './sample';
 
 const key = 'ichinichi/v1';
 
@@ -9,7 +9,7 @@ export async function loadData(today: string): Promise<DayData> {
     const data = JSON.parse(saved) as DayData;
     return { ...data, dayItems: data.dayItems ?? {}, settings: data.settings ?? defaultSettings() };
   }
-  const data = starterData(today);
+  const data = demoData(today);
   localStorage.setItem(key, JSON.stringify(data));
   return data;
 }

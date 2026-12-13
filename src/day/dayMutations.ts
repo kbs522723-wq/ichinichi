@@ -11,6 +11,11 @@ type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
 export type DayItemFields = Omit<DayItem, 'id' | 'day' | 'order' | 'completedAt'>;
 export type CompletableRow = Extract<DayTimelineRow, { kind: 'routine' | 'prep' | 'dayItem' }>;
 
+export function completeOnboarding(data: DayData): DayData {
+  if (data.settings.onboardingComplete) return data;
+  return { ...data, settings: { ...data.settings, onboardingComplete: true } };
+}
+
 function nextId(prefix: string, rows: { id: string }[]): string {
   const ids = new Set(rows.map(row => row.id));
   let number = rows.length + 1;

@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import type { DayData, Timer } from '../model';
 import { askForTimerNotifications, timerNotifications } from '../notifications';
-import { starterData } from '../sample';
+import { demoData } from '../sample';
 import { pauseTimer, reconcileTimer, startTimer, stopTimer, type TimerReservation } from '../timer';
 import { createDayQueue, type TimerSyncIO } from '../timerSync';
 
@@ -21,7 +21,7 @@ const probeId = 'probe-fixed';
 const active = startTimer(day, rowId, 10, 'countdown', start);
 
 function setup(timer: Timer | null, ids: string[] = [], allowed = true) {
-  let data: DayData = { ...starterData(day), timer, dayItems: { book: {
+  let data: DayData = { ...demoData(day), timer, dayItems: { book: {
     id: 'book', day, title: '読書', kind: 'routine', order: 0, time: { mode: 'band', band: '朝' },
   } } };
   const pending = new Set(ids);

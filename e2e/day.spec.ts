@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { demoData } from '../src/day/sample';
 
 const clock = new Date('2026-12-04T08:00:00+09:00');
 const date = (page: Page, day: number) => page.getByTestId(`date-2026-12-0${day}`);
@@ -7,7 +8,16 @@ const routine = (page: Page) => page.getByTestId('row-routine/curtains');
 const timer = (page: Page) => page.getByTestId('row-routine/getting-ready');
 const bag = (page: Page) => page.getByTestId('row-bag');
 
+async function prepareReturningUser(page: Page) {
+  const data = demoData('2026-12-04');
+  data.settings.onboardingComplete = true;
+  await page.addInitScript(saved => {
+    if (localStorage.getItem('ichinichi/v1') === null) localStorage.setItem('ichinichi/v1', saved);
+  }, JSON.stringify(data));
+}
+
 async function open(page: Page) {
+  await prepareReturningUser(page);
   await page.clock.setFixedTime(clock);
   await page.goto('./', { waitUntil: 'domcontentloaded' });
 }
@@ -259,6 +269,7 @@ test('対象行の種類は動作中に切り替えると保存し、待機中�
 });
 
 test('残り表示は1秒ごとに保存した終了時刻から計算する', async ({ page }) => {
+  await prepareReturningUser(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.install({ time: clock });
   // 読み込み中のタイマーと pauseAt が競合しないよう、空のページで時計を止める。
@@ -513,6 +524,12 @@ test('h. 動きを減らす設定でも一連の操作ができる', async ({ pa
 });
 
 const allowedText = new Set([
+  '予定、繰り返しの項目、献立、持ち物を時系列で確認できます。タイマーもその場で使えます。',
+  'カレンダーの予定', '予定を表示するために、iPhoneのカレンダーを読みます。読むだけで、予定を足す・変える・消すことはありません。iPhoneの確認画面には「フルアクセス」と出ます。',
+  '繰り返しと持ち物の見本', '初めて入れた端末には、繰り返しの項目と持ち物の見本が入っています。設定の「見本を一括で消す」で消せます。',
+  '次へ', '始める', 'Web版では見本の予定を表示します', 'カレンダーの読み取りが許可されています',
+  'カレンダーの読み取りが許可されていません', 'カレンダーを読む', 'カレンダーを再読み込み', 'カレンダーを読み込めませんでした',
+  '変更を保存できませんでした',
   '1日の流れ', '設定', '今日', '日', '月', '火', '水', '木', '金', '土', '‹', '›', '予定', '時系列', '自分', 'むぎ',
   '予定なし', '1件', '2件', '図書館で本を返す', '青空市へ行く', '陶芸教室', 'パン屋で受け取る',
   'カーテンを開ける', '出かける支度', 'ハーブに水をやる', 'タオルをたたむ', '項目を足す', '朝', '昼', '夜',
@@ -579,6 +596,45 @@ test('i. 表示文言は機能ラベルと見本データの許可一覧に収�
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await selectTomorrow(page);
   await verifyCopy(page);
+});
+
+test('保存のない初回は3画面を前後して始められ、再読み込み後は案内が出ない', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(clock);
+  await page.goto('./', { waitUntil: 'domcontentloaded' });
+  const panel = page.getByTestId('onboarding-sheet');
+  const heading = panel.getByRole('heading');
+  const next = panel.getByRole('button', { name: '次へ', exact: true });
+  const back = panel.getByRole('button', { name: '戻る', exact: true });
+  await expect(heading).toHaveText('1日の流れ');
+  await ready(page);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('ichinichi/v1')!));
+  const before = await saved();
+  expect(before.settings.onboardingComplete).toBe(false);
+  expect(before.people).toHaveLength(2);
+  expect(before.meals['2026-12-04/夕食'].recipe.steps.length).toBeGreaterThan(0);
+  await verifyCopy(page);
+  await next.click();
+  await expect(heading).toHaveText('カレンダーの予定');
+  await expect(panel.getByText('Web版では見本の予定を表示します')).toBeVisible();
+  await verifyCopy(page);
+  await back.click();
+  await expect(heading).toHaveText('1日の流れ');
+  await next.click();
+  await next.click();
+  await expect(heading).toHaveText('繰り返しと持ち物の見本');
+  await verifyCopy(page);
+  await back.click();
+  await expect(heading).toHaveText('カレンダーの予定');
+  await next.click();
+  await expect(panel.getByRole('button')).toHaveCount(2);
+  await panel.getByRole('button', { name: '始める', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  expect(await saved()).toEqual({ ...before, settings: { ...before.settings, onboardingComplete: true } });
+  await page.reload();
+  await ready(page);
+  await expect(panel).toHaveCount(0);
+  await expect(routine(page).getByRole('checkbox')).toBeVisible();
 });
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {

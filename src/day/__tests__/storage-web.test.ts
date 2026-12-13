@@ -1,12 +1,12 @@
 /** @jest-environment node */
 import { defaultSettings } from '../model';
-import { starterData } from '../sample';
+import { demoData } from '../sample';
 import { loadData, saveData } from '../storage.web';
 
 test('old Web data picks up defaults and keeps using ichinichi/v1', async () => {
   const today = '2026-12-07';
   const key = 'ichinichi/v1';
-  const { dayItems, settings, ...legacy } = starterData(today);
+  const { dayItems, settings, ...legacy } = demoData(today);
   legacy.people[0].name = '利用者の編集';
   const original = JSON.stringify(legacy);
   const values = new Map([[key, original]]);

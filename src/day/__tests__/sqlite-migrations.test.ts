@@ -1,7 +1,8 @@
 /** @jest-environment node */
 import { DatabaseSync } from 'node:sqlite';
+import { completeOnboarding } from '../dayMutations';
 import { defaultSettings, type DayData, type Timer } from '../model';
-import { starterData } from '../sample';
+import { demoData, sampleItems, starterData } from '../sample';
 import { migrateDatabase, MigrationError } from '../sqliteMigrations';
 import type { SqlExecutor, SqliteStore } from '../sqliteStore';
 import { createDayStorage } from '../storage';
@@ -68,7 +69,7 @@ const activeTimer: Timer = {
 };
 
 function createV1(db: DatabaseSync, timer: Timer | null = null) {
-  const sample = starterData(today);
+  const sample = demoData(today);
   const midnight = { mode: 'exact', minute: 0 } as const;
   const edited: V1Data = {
     people: [...sample.people, { id: 'family', name: '家族', self: false, color: '#000000' }],
@@ -155,7 +156,17 @@ function snapshot(db: DatabaseSync) {
 
 const seedUnexpected = () => Promise.reject(new Error('Unexpected sample seed'));
 
-test('version 0 creates all 11 tables and seeds the sample once across opens', async () => {
+test('新品の starterData は本人1人と見本の繰り返し・持ち物だけで始まる', () => {
+  const samples = sampleItems(today);
+  expect(samples.routines.length).toBeGreaterThan(0);
+  expect(samples.bagItems.length).toBeGreaterThan(0);
+  expect(starterData(today)).toStrictEqual({
+    people: [{ id: 'self', name: '自分', self: true, color: '#285b45' }], ...samples,
+    assignments: [], records: {}, meals: {}, bags: {}, timer: null, dayItems: {}, settings: defaultSettings(),
+  });
+});
+
+test('版0から作った新品は11表に starterData を一度だけ保存し、onboardingComplete は false', async () => {
   const db = openDatabase();
   const connect = async () => nodeStore(db);
   const expected = starterData(today);
@@ -305,4 +316,30 @@ test('v2 opens without rewrites after day items and settings have been saved', a
   expect(rowWrites(db)).toBe(writes);
   await reopened.saveData(today, next, { ...next, dayItems: {} });
   expect(await reopened.loadData(today)).toStrictEqual({ ...next, dayItems: {} });
+});
+
+test('版2の既存データを開いても見本は足されず、案内を終えると完了フラグだけが保存される', async () => {
+  const db = openDatabase();
+  createV1(db);
+  const connect = async () => nodeStore(db);
+  const storage = createDayStorage(connect);
+  const previous = await storage.loadData(today);
+  const existing = {
+    ...previous, routines: previous.routines.filter(item => !item.sample),
+    versions: previous.versions.filter(item => item.routineId === 'user-item'),
+    bagItems: previous.bagItems.filter(item => !item.sample),
+    settings: { ...previous.settings, bagLeadMinutes: 0 },
+  };
+  await storage.saveData(today, previous, existing);
+  expect(version(db)).toBe(2);
+  const writes = rowWrites(db);
+  const reopened = createDayStorage(connect);
+  const loaded = await reopened.loadData(tomorrow);
+  expect(loaded).toStrictEqual(existing);
+  expect(rowWrites(db)).toBe(writes);
+  await reopened.saveData(tomorrow, loaded, completeOnboarding(loaded));
+  expect(rowWrites(db) - writes).toBe(1);
+  expect(await createDayStorage(connect).loadData(tomorrow)).toStrictEqual({
+    ...existing, settings: { ...existing.settings, onboardingComplete: true },
+  });
 });

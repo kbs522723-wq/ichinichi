@@ -1,5 +1,5 @@
 import { act, createElement, type ReactNode, useMemo, useState } from 'react';
-import { readEvents, type CalendarList, type ReadCalendarEvent } from '../calendarSource';
+import { listCalendars, readEvents, type CalendarList, type ReadCalendarEvent } from '../calendarSource';
 import {
   addBagItem, moveBagItem, removeBagItem, setBagLeadMinutes,
   addDayItem, addPerson, addRoutine, assignCalendar, changeBagEvent, changeRoutineForDay, editDayItem, editPerson, editRoutine,
@@ -9,7 +9,9 @@ import {
 } from '../dayMutations';
 import { dateLabel, localDate, offsetDay, weekdays } from '../dates';
 import { type DayData, type RoutineVersion, type Timer, recordKey } from '../model';
-import { sampleEvents, starterData } from '../sample';
+import { askForTimerNotifications } from '../notifications';
+import { demoData, sampleEvents, starterData } from '../sample';
+import { loadData, saveData } from '../storage';
 import { pauseTimer, startTimer } from '../timer';
 import { buildTimeline, dayItemRowId, routineRecord } from '../timeline';
 
@@ -28,10 +30,14 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: jest.fn() }));
-jest.mock('../calendarSource', () => ({ readEvents: jest.fn() }));
+jest.mock('../calendarSource', () => ({ listCalendars: jest.fn(), readEvents: jest.fn() }));
 jest.mock('../glass', () => jest.requireActual('../glass.web'));
 jest.mock('../motion', () => ({ ...jest.requireActual('../motion'), useLessMotion: () => true }));
-jest.mock('../notifications', () => ({ askForTimerNotifications: jest.fn() }));
+jest.mock('../notifications', () => ({
+  askForTimerNotifications: jest.fn(), installNotificationHandler: jest.fn(),
+  timerNotifications: { identifiers: async () => [], allowed: async () => false },
+}));
+jest.mock('../storage', () => ({ loadData: jest.fn(), saveData: jest.fn() }));
 jest.mock('../TimePicker', () => jest.requireActual('../TimePicker.tsx'));
 jest.mock('../useDayData', () => ({ useDayData: jest.fn() }));
 
@@ -50,7 +56,7 @@ function outing(day: string, hour: number, id = 'outing'): ReadCalendarEvent {
 }
 
 test('基準の予定が消えてから保存してもシートを開いた日・行の時刻・基準の時刻を写す', () => {
-  const data = starterData(today);
+  const data = demoData(today);
   const opened = buildTimeline(tomorrow, data, [outing(tomorrow, 12)]).rows.find(row => row.kind === 'routine' && row.basis !== undefined);
   if (opened?.kind !== 'routine') throw new Error('Expected a relative routine');
   expect(opened.basis).toBe(720);
@@ -71,7 +77,7 @@ function expectedIdleTimer({ day, rowId, mode, minutes }: Timer, updatedAt?: num
 }
 
 test('この日だけ休むと同じ日かつ同じ行のタイマーだけが待機に戻る', () => {
-  const data = starterData(today);
+  const data = demoData(today);
   const row = routinesOn(data, today)[0];
   for (const [day, rowId] of [[today, row.id], [tomorrow, row.id], [today, 'routine/other']]) {
     const timer = startTimer(day, rowId, 10, 'countdown', 0);
@@ -87,7 +93,7 @@ test('この日だけ休むと同じ日かつ同じ行のタイマーだけが�
 });
 
 test('品物は名前の前後の空白を除いて末尾に足し、指定した番号で消す', () => {
-  const data = starterData(today);
+  const data = demoData(today);
   const added = addBagItem(data, 'wallet', '　財布 ');
   const wallet = { id: 'wallet', title: '財布', order: 5, sample: false };
   expect(added.bagItems).toEqual([...data.bagItems, wallet]);
@@ -98,7 +104,7 @@ test('品物は名前の前後の空白を除いて末尾に足し、指定し�
 test('品物は表示順で上へ・下へ動かし、端の移動と空の名前では変更しない', () => {
   const a = { id: 'a', title: '鍵', order: 2, sample: true };
   const b = { id: 'b', title: '財布', order: 7, sample: false };
-  const data = { ...starterData(today), bagItems: [b, a] };
+  const data = { ...demoData(today), bagItems: [b, a] };
   expect(addBagItem(data, 'c', '　 ')).toBe(data);
   expect(moveBagItem(data, 'a', -1)).toBe(data);
   expect(moveBagItem(data, 'b', 1)).toBe(data);
@@ -109,7 +115,7 @@ test('品物は表示順で上へ・下へ動かし、端の移動と空の名�
 });
 
 test('持ち物の非表示と復元はシートを開いた日の記録だけを変え、最新のチェックも保つ', () => {
-  const data = starterData(today);
+  const data = demoData(today);
   const row = buildTimeline(tomorrow, data, [outing(tomorrow, 14)]).rows.find(row => row.kind === 'bag')!;
   const hidden = setBagSkipped(data, tomorrow, row, true);
   expect(hidden.bags[tomorrow]).toEqual({ ...row.record, skipped: true });
@@ -120,7 +126,7 @@ test('持ち物の非表示と復元はシートを開いた日の記録だけ�
 });
 
 test('付け替えはそのときの設定で時刻を写し、品物の写し・チェック・完了を外す', () => {
-  const data = starterData(today);
+  const data = demoData(today);
   const events = sampleEvents(today, today);
   const bag = buildTimeline(today, data, events).rows.find(row => row.kind === 'bag')!;
   const record = { ...bag.record, items: bag.items, checked: bag.items.map(item => item.id), completedAt: 100 };
@@ -136,7 +142,7 @@ test('付け替えはそのときの設定で時刻を写し、品物の写し�
 });
 
 test('持ち物の付け替えは再読した開始時刻を使い、保存時に本人の予定から外れていたら書かない', () => {
-  const data = assignCalendar(starterData(today), calendar, 'self');
+  const data = assignCalendar(demoData(today), calendar, 'self');
   const displayed = outing(tomorrow, 12);
   const moved = outing(tomorrow, 13);
   const earlier = changeBagEvent(data, tomorrow, displayed.id, [displayed]);
@@ -167,7 +173,7 @@ function complete(data: DayData, day: string, id: string): DayData {
 }
 
 test('本人を付け替え、本人の印を外す操作では本人がいなくならない', () => {
-  const starting = starterData(today);
+  const starting = demoData(today);
   const changed = editPerson(starting, 'mugi', { name: 'むぎ', color: '#376582', self: true });
   expect(changed.people.filter(person => person.self).map(person => person.id)).toEqual(['mugi']);
   const renamed = editPerson(changed, 'mugi', { name: '麦', color: '#285b45', self: false });
@@ -180,7 +186,7 @@ test('本人を付け替え、本人の印を外す操作では本人がいな�
 const itemFields = { title: '試しの項目', kind: 'routine', time: { mode: 'exact', minute: 425 }, timer: 10 } as const;
 
 test('対象の題名・時刻・メモをその日だけ変えても終了が残る', () => {
-  const data = addDayItem(starterData(today), today, 'book', itemFields);
+  const data = addDayItem(demoData(today), today, 'book', itemFields);
   const row = routinesOn(data, today)[0];
   const change = { title: '夕方の支度', time: { mode: 'band', band: '夜' }, note: '本を用意する' } as const;
   const finished = { day: today, rowId: row.id, minutes: 10, mode: 'countdown', status: 'finished', updatedAt: 100 } as const;
@@ -196,7 +202,7 @@ test('対象の題名・時刻・メモをその日だけ変えても終了が�
 
 test('選んだ日の末尾にだけ追加し、他の日に登録した項目とも番号が重ならない', () => {
   const data = [yesterday, today, tomorrow, today].reduce((previous, day, index) =>
-    addDayItem(previous, day, `test-item-${index}`, itemFields), starterData(today));
+    addDayItem(previous, day, `test-item-${index}`, itemFields), demoData(today));
   const items = Object.values(data.dayItems);
   expect(items.map(item => [item.day, item.order])).toEqual([[yesterday, 0], [today, 0], [tomorrow, 0], [today, 1]]);
   expect(new Set(items.map(item => item.id)).size).toBe(4);
@@ -206,7 +212,7 @@ test('同じ時刻に追加・削除・別の日へ追加しても番号の再�
   const now = jest.spyOn(Date, 'now').mockReturnValue(localDate(today).getTime());
   try {
     const firstId = newDayItemId();
-    const first = addDayItem(starterData(today), today, firstId, itemFields);
+    const first = addDayItem(demoData(today), today, firstId, itemFields);
     const empty = removeDayItem(first, today, firstId);
     const secondId = newDayItemId();
     const second = addDayItem(empty, tomorrow, secondId, itemFields);
@@ -221,14 +227,14 @@ test('同じ時刻に追加・削除・別の日へ追加しても番号の再�
 
 test('日付の異なる編集と削除は当該番号の項目にもタイマーにも触れない', () => {
   const id = 'item-1';
-  const added = addDayItem(starterData(today), today, id, itemFields);
+  const added = addDayItem(demoData(today), today, id, itemFields);
   const data = { ...added, timer: startTimer(today, dayItemRowId(id), 10, 'countdown', 10) };
   expect(editDayItem(data, tomorrow, id, { ...itemFields, timer: undefined })).toBe(data);
   expect(removeDayItem(data, tomorrow, id)).toBe(data);
 });
 
 test('編集・完了・削除では指定した項目だけを書き換える', () => {
-  const initial = complete(starterData(today), today, 'curtains');
+  const initial = complete(demoData(today), today, 'curtains');
   const data = addDayItem(addDayItem(initial, tomorrow, 'item-1', itemFields), today, 'item-2', itemFields);
   const [other, item] = Object.values(data.dayItems);
   const row = buildTimeline(today, data, []).rows.find(row => row.kind === 'dayItem')!;
@@ -256,7 +262,7 @@ test('編集・完了・削除では指定した項目だけを書き換える',
 });
 
 test('削除・完了・タイマーなしへの編集は対象のタイマーを同じ書き込みで待機にする', () => {
-  const data = addDayItem(addDayItem(starterData(today), today, 'item-1', itemFields), tomorrow, 'item-2', itemFields);
+  const data = addDayItem(addDayItem(demoData(today), today, 'item-1', itemFields), tomorrow, 'item-2', itemFields);
   const [item, other] = Object.values(data.dayItems);
   const row = buildTimeline(today, data, []).rows.find(row => row.kind === 'dayItem')!;
   if (row.kind !== 'dayItem') throw new Error('Expected a day item');
@@ -278,7 +284,7 @@ test('削除・完了・タイマーなしへの編集は対象のタイマー�
 });
 
 test('同じ表示行から続けて2回押しても保存時の値から反転し、元の完了状態に戻る', () => {
-  const data = addDayItem(starterData(today), today, 'item-1', itemFields);
+  const data = addDayItem(demoData(today), today, 'item-1', itemFields);
   const rows = buildTimeline(today, data, []).rows.filter(row => row.kind === 'routine' || row.kind === 'prep' || row.kind === 'dayItem');
   expect(new Set(rows.map(row => row.kind))).toEqual(new Set(['routine', 'prep', 'dayItem']));
   for (const row of rows) {
@@ -292,7 +298,7 @@ test('同じ表示行から続けて2回押しても保存時の値から反転�
 });
 
 test('時系列の追加入口は終了していない繰り返しと残っている見本で出し分ける', () => {
-  const active = starterData(today);
+  const active = demoData(today);
   const ended = { ...active, routines: active.routines.map(item => ({ ...item, endsOn: yesterday })) };
   expect(timelineEntryOptions(active)).toEqual({ showRoutineRegistration: false, showSamples: false });
   expect(timelineEntryOptions(ended)).toEqual({ showRoutineRegistration: true, showSamples: false });
@@ -300,7 +306,7 @@ test('時系列の追加入口は終了していない繰り返しと残って�
 });
 
 test('本人とカレンダーに割り当てた家族は消せない', () => {
-  const data = starterData(today);
+  const data = demoData(today);
   expect(removePerson(data, 'self')).toBe(data);
   const assigned = { ...data, assignments: [{ calendarId: 'cal', name: '学校', personId: 'mugi' }] };
   expect(removePerson(assigned, 'mugi')).toBe(assigned);
@@ -308,7 +314,7 @@ test('本人とカレンダーに割り当てた家族は消せない', () => {
 });
 
 test('繰り返しを登録すると今日開始の内容を持つ', () => {
-  const initial = starterData(today);
+  const initial = demoData(today);
   const data = addRoutine(initial, today, { ...fields, title: '窓を開ける', duration: 2, timer: 10 });
   const routine = data.routines.at(-1)!;
   expect(routine).toMatchObject({ sample: false });
@@ -318,7 +324,7 @@ test('繰り返しを登録すると今日開始の内容を持つ', () => {
 });
 
 test('同じ日に2回変更すると明日の内容が2回目の値で1行だけ残る', () => {
-  const initial = starterData(today);
+  const initial = demoData(today);
   const first = editRoutine(initial, today, 'curtains', { ...fields, title: '窓を開ける' });
   const second = editRoutine(first, today, 'curtains', { ...fields, title: '窓を少し開ける' });
   const tomorrowVersions = second.versions.filter(item => item.routineId === 'curtains' && item.startsOn === tomorrow);
@@ -329,7 +335,7 @@ test('同じ日に2回変更すると明日の内容が2回目の値で1行だ�
 });
 
 test('曜日を変更しても今日の完了と内容が残り、明日から新しい曜日で並ぶ', () => {
-  const initial = complete(starterData(today), today, 'curtains');
+  const initial = complete(demoData(today), today, 'curtains');
   const changed = editRoutine(initial, today, 'curtains', {
     ...fields, title: '窓を開ける', weekdays: [localDate(tomorrow).getDay()], time: { mode: 'band', band: '朝' },
   });
@@ -344,7 +350,7 @@ test('曜日を変更しても今日の完了と内容が残り、明日から�
 });
 
 test('削除は昨日を終了日にし、記録のある過去と今日の行を残す', () => {
-  const initial = complete(complete(starterData(yesterday), yesterday, 'curtains'), today, 'water');
+  const initial = complete(complete(demoData(yesterday), yesterday, 'curtains'), today, 'water');
   const changed = removeRoutine(removeRoutine(initial, today, 'curtains'), today, 'water');
   expect(changed.routines.find(row => row.id === 'curtains')?.endsOn).toBe(yesterday);
   expect(routinesOn(changed, yesterday).find(row => row.routineId === 'curtains')?.completedAt).toBe(localDate(yesterday).getTime());
@@ -355,7 +361,7 @@ test('削除は昨日を終了日にし、記録のある過去と今日の行�
 });
 
 test('同じ時間帯の繰り返しを並べ替えると過去、今日、明日の順序が変わる', () => {
-  const initial = starterData(yesterday);
+  const initial = demoData(yesterday);
   const reordered = moveRoutine(initial, 'laundry', -1);
   for (const day of [yesterday, today, tomorrow]) {
     expect(routinesOn(reordered, day).map(row => row.routineId).slice(-2)).toEqual(['laundry', 'water']);
@@ -372,7 +378,7 @@ const timers: Timer[] = [
   { day: today, rowId: running.rowId, minutes: 10, mode: 'countdown', updatedAt: 10, status: 'finished' },
 ];
 test.each(timers)('タイマーが $status のとき、変更・削除は対象のタイマーだけ待機に戻す', timer => {
-  const initial = { ...starterData(yesterday), timer };
+  const initial = { ...demoData(yesterday), timer };
   expect(editRoutine(initial, today, 'curtains', fields).timer).toStrictEqual(expectedIdleTimer(timer));
   expect(removeRoutine(initial, today, 'curtains').timer).toStrictEqual(expectedIdleTimer(timer));
   expect(editRoutine(initial, today, 'water', fields).timer).toBe(timer);
@@ -381,7 +387,7 @@ test.each(timers)('タイマーが $status のとき、変更・削除は対象�
 });
 
 test('見本の再登録は重複せず、削除しても記録のある繰り返しと持ち物の写しが残る', () => {
-  const initial = starterData(yesterday);
+  const initial = demoData(yesterday);
   const noSamples = removeSamples(initial, yesterday);
   const added = insertSamples(noSamples, yesterday);
   expect(insertSamples(added, yesterday)).toBe(added);
@@ -411,7 +417,7 @@ test('見本の再登録は重複せず、削除しても記録のある繰り�
 });
 
 test('繰り返しと持ち物の片方だけでも見本が残っていれば再登録できない', () => {
-  const initial = starterData(today);
+  const initial = demoData(today);
   const onlyBagItems = { ...initial, routines: [], versions: [] };
   const onlyRoutines = { ...initial, bagItems: [] };
   expect(insertSamples(onlyBagItems, today)).toBe(onlyBagItems);
@@ -420,7 +426,7 @@ test('繰り返しと持ち物の片方だけでも見本が残っていれば�
 
 test('過去の日の時系列を表示していても書き込みは実際の今日を起点にする', () => {
   const selected = offsetDay(today, -3);
-  const initial = starterData(selected);
+  const initial = demoData(selected);
   const displayed = routinesOn(initial, selected);
   const added = addRoutine(initial, today, { ...fields, title: '新しい項目' });
   const changed = editRoutine(added, today, displayed[0].routineId, { ...fields, title: '新しい題名' });
@@ -432,7 +438,7 @@ test('過去の日の時系列を表示していても書き込みは実際の�
 });
 
 test('見本の内容は入れた日から適用する', () => {
-  const empty = { ...starterData(yesterday), routines: [], versions: [], bagItems: [] };
+  const empty = { ...demoData(yesterday), routines: [], versions: [], bagItems: [] };
   const added = insertSamples(empty, today);
   expect(added.versions.length).toBeGreaterThan(0);
   expect(new Set(added.versions.map(version => version.startsOn))).toEqual(new Set([today]));
@@ -440,7 +446,7 @@ test('見本の内容は入れた日から適用する', () => {
 });
 
 test('同じ日に見本を入れ直しても繰り返しと持ち物の番号を再利用しない', () => {
-  const empty = removeSamples(starterData(today), today);
+  const empty = removeSamples(demoData(today), today);
   const first = insertSamples(empty, today);
   const second = insertSamples(removeSamples(first, today), today);
   const earlierRoutineIds = new Set(first.routines.map(item => item.id));
@@ -453,7 +459,7 @@ test('同じ日に見本を入れ直しても繰り返しと持ち物の番号�
 });
 
 test('見本を一括で消しても自分で登録した繰り返しのタイマーは残る', () => {
-  const initial = addRoutine(starterData(today), today, { ...fields, title: '窓を開ける', timer: 10 });
+  const initial = addRoutine(demoData(today), today, { ...fields, title: '窓を開ける', timer: 10 });
   const personalId = initial.routines.at(-1)!.id;
   const timer = startTimer(today, `routine/${personalId}`, 10, 'countdown', 10);
   const removed = removeSamples({ ...initial, timer }, today);
@@ -463,7 +469,7 @@ test('見本を一括で消しても自分で登録した繰り返しのタイ�
 });
 
 test('並べ替えでは途中の終了済みの繰り返しを飛ばして画面上の隣と入れ替える', () => {
-  const initial = starterData(yesterday);
+  const initial = demoData(yesterday);
   const ended = { id: 'ended', order: 3, endsOn: yesterday, sample: false };
   const data = {
     ...initial,
@@ -487,8 +493,13 @@ test('並べ替えでは途中の終了済みの繰り返しを飛ばして画�
 const firstTitle = '試しの項目1';
 const secondTitle = '試しの項目2';
 
+function existingData(day: string): DayData {
+  const data = demoData(day);
+  return { ...data, settings: { ...data.settings, onboardingComplete: true } };
+}
+
 function twoDayItems() {
-  const data = addDayItem(starterData(today), today, 'item-1', { ...itemFields, title: firstTitle });
+  const data = addDayItem(existingData(today), today, 'item-1', { ...itemFields, title: firstTitle });
   return addDayItem(data, today, 'item-2', { ...itemFields, title: secondTitle });
 }
 
@@ -518,6 +529,41 @@ describe('日画面のシート', () => {
   let harness: ReturnType<typeof createDayScreenHarness>;
   beforeAll(() => { harness = createDayScreenHarness(); }, 60_000);
   afterAll(() => harness?.dispose());
+
+  test('カレンダーの許可は説明を読んで押したときだけ求め、拒否しても始められ、通知はタイマー開始時に求める', async () => {
+    const initial = starterData(today);
+    jest.mocked(loadData).mockResolvedValue(initial);
+    jest.mocked(listCalendars).mockImplementation(async request => ({
+      status: request ? 'denied' : 'undetermined', calendars: [],
+    }));
+    jest.mocked(askForTimerNotifications).mockClear();
+    const { useDayData } = jest.requireMock('../useDayData');
+    useDayData.mockImplementation(jest.requireActual('../useDayData').useDayData);
+    await harness.render(async container => {
+      const panel = document.querySelector('[data-testid="onboarding-sheet"]')!;
+      expect(panel.textContent).toContain('時系列で確認できます');
+      expect(panel.querySelector('[aria-label="カレンダーを読む"]')).toBeNull();
+      expect(listCalendars).toHaveBeenCalledWith(false);
+      await pressIn(panel, '次へ');
+      expect(panel.textContent).toContain('予定を表示するために、iPhoneのカレンダーを読みます。読むだけ');
+      expect(panel.textContent).toContain('予定を足す・変える・消すことはありません');
+      expect(listCalendars).not.toHaveBeenCalledWith(true);
+      await pressIn(panel, 'カレンダーを読む');
+      expect(jest.mocked(listCalendars).mock.calls.filter(([request]) => request)).toHaveLength(1);
+      expect(panel.textContent).toContain('カレンダーの読み取りが許可されていません');
+      await pressIn(panel, '次へ');
+      await pressIn(panel, '始める');
+      expect(document.querySelector('[data-testid="onboarding-sheet"]')).toBeNull();
+      expect(saveData).toHaveBeenCalledWith(today, initial, {
+        ...initial, settings: { ...initial.settings, onboardingComplete: true },
+      });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)); });
+      expect(button(container, 'iPhoneの設定を開く')).toBeTruthy();
+      expect(askForTimerNotifications).not.toHaveBeenCalled();
+      await pressIn(container.querySelector('[data-testid="row-routine/laundry"]')!, 'スタート');
+      expect(askForTimerNotifications).toHaveBeenCalledTimes(1);
+    });
+  }, 15_000);
 
   test('対象の行で保存した30分を別の行のスタート後も表示する', async () => {
     await harness.run(twoDayItems(), async ({ container, getSaved }) => {
@@ -623,7 +669,7 @@ describe('日画面のシート', () => {
     const start = 1000;
     const running = startTimer(today, dayItemRowId('book'), 10, 'countdown', start);
     const timer = label === '一時停止' ? running : pauseTimer(running, start + 100);
-    const data = addDayItem({ ...starterData(today), timer }, today, 'book', itemFields);
+    const data = addDayItem({ ...existingData(today), timer }, today, 'book', itemFields);
     const waiting: (() => void)[] = [];
     const clock = jest.spyOn(Date, 'now').mockReturnValue(start + 200);
     try {
@@ -650,7 +696,7 @@ describe('日画面のシート', () => {
   test('一時停止の書き込みを待つ間に期限に達したら終了を保存する', async () => {
     const deadline = 601_000;
     const timer = startTimer(today, dayItemRowId('book'), 10, 'countdown', deadline - 600_000);
-    const data = addDayItem({ ...starterData(today), timer }, today, 'book', itemFields);
+    const data = addDayItem({ ...existingData(today), timer }, today, 'book', itemFields);
     const clock = jest.spyOn(Date, 'now').mockReturnValue(deadline - 1);
     try {
       await harness.run(data, async ({ press, getSaved }) => {
@@ -664,7 +710,7 @@ describe('日画面のシート', () => {
 
   test('終了したタイマーをやり直すと知らせが消え、残りと横棒が最初の長さに戻る', async () => {
     const timer = { day: today, rowId: dayItemRowId('book'), minutes: 30, mode: 'countdown', status: 'finished', updatedAt: 100 } as const;
-    const data = addDayItem({ ...starterData(today), routines: [], timer }, today, 'book', itemFields);
+    const data = addDayItem({ ...existingData(today), routines: [], timer }, today, 'book', itemFields);
     const progress = jest.spyOn(jest.requireMock<typeof import('../motion')>('../motion'), 'Progress');
     try {
       await harness.run(data, async ({ press, container, getSaved }) => {
@@ -684,7 +730,7 @@ describe('日画面のシート', () => {
 
   test.each(['閉じる', 'スタート'])('別の日の終了の知らせは「%s」で消え、書き込み時の時刻が残る', async label => {
     const timer = { day: yesterday, rowId: 'routine/curtains', minutes: 10, mode: 'countdown', status: 'finished', updatedAt: 100 } as const;
-    const data = addDayItem({ ...starterData(today), routines: [], timer }, today, 'book', itemFields);
+    const data = addDayItem({ ...existingData(today), routines: [], timer }, today, 'book', itemFields);
     const clock = jest.spyOn(Date, 'now').mockReturnValue(200);
     try {
       await harness.run(data, async ({ press, container, getSaved }) => {
@@ -705,7 +751,7 @@ describe('日画面のシート', () => {
     const denied: CalendarList = { status: 'denied', calendars: [] };
     const refresh = jest.fn().mockResolvedValue(denied);
     Linking.openSettings.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined);
-    await harness.run(starterData(today), async ({ press, container }) => {
+    await harness.run(existingData(today), async ({ press, container }) => {
       expect(container.querySelector('[aria-label="iPhoneの設定を開く"]')).toBeNull();
       await press('設定');
       await press('カレンダーの割り当て', true);
@@ -724,7 +770,7 @@ describe('日画面のシート', () => {
   }, 15_000);
 
   test('予定カードを残して不明な割り当てを案内し、設定で明示的に修復・解除できる', async () => {
-    const initial = assignCalendar(assignCalendar(starterData(today), calendar, 'self'), { id: 'old', name: '学校' }, 'mugi');
+    const initial = assignCalendar(assignCalendar(existingData(today), calendar, 'self'), { id: 'old', name: '学校' }, 'mugi');
     const available = { id: 'new', name: '学校' };
     await harness.run(initial, async ({ press, container, getSaved }) => {
       expect(container.querySelector('[data-testid="person-card"]')?.textContent).toContain('外出');
@@ -739,7 +785,7 @@ describe('日画面のシート', () => {
       expect(getSaved().assignments).toContainEqual({ calendarId: available.id, name: '学校', personId: 'mugi' });
     }, { calendars: { status: 'allowed', calendars: [calendar, available] }, events: [outing(today, 12)] });
 
-    await harness.run(assignCalendar(starterData(today), calendar, 'self'), async ({ press, container, getSaved }) => {
+    await harness.run(assignCalendar(existingData(today), calendar, 'self'), async ({ press, container, getSaved }) => {
       await press('設定で確かめる');
       await press('割り当てを外す', true);
       expect(getSaved().assignments).toEqual([]);
@@ -751,7 +797,7 @@ describe('日画面のシート', () => {
   }, 15_000);
 
   test('持ち物の予定を再読してから割り当てが外れても保存せず、シート内で選び直せる', async () => {
-    const initial = assignCalendar(starterData(today), calendar, 'self');
+    const initial = assignCalendar(existingData(today), calendar, 'self');
     const events = [outing(today, 9), outing(today, 12, 'second')];
     jest.mocked(readEvents).mockResolvedValueOnce(events);
     await harness.run(initial, async ({ press, getSaved }) => {
@@ -765,7 +811,7 @@ describe('日画面のシート', () => {
   }, 15_000);
 
   test('明日の編集シートを開いてから予定が消え、保存待ちの間に今日に戻っても、明日の元の時刻で記録する', async () => {
-    const initial = starterData(today);
+    const initial = existingData(today);
     const events = [outing(tomorrow, 12)];
     const opened = buildTimeline(tomorrow, initial, events).rows.find(row => row.kind === 'routine' && row.basis === 720);
     if (opened?.kind !== 'routine') throw new Error('Expected a relative routine');
@@ -787,7 +833,7 @@ describe('日画面のシート', () => {
   }, 15_000);
 
   test('過去の日を選んで設定から曜日を保存すると実際の明日から変わる', async () => {
-    const initial = complete(starterData(yesterday), today, 'curtains');
+    const initial = complete(existingData(yesterday), today, 'curtains');
     await harness.run(initial, async ({ container, press, getSaved }) => {
       await press('前の7日');
       await press(dateLabel(yesterday));
@@ -907,16 +953,22 @@ function createDayScreenHarness() {
         };
       });
 
+      await render(async container => {
+        const press = async (label: string, inSheet = false) => {
+          const scope = inSheet ? window.document.querySelector('[data-testid="sheet-panel"]') : container;
+          if (!scope) throw new Error('シートが見つかりません');
+          await pressIn(scope, label);
+        };
+        await check({ container, press, getSaved: () => saved, replaceEvents: async events => { await act(() => setEvents(events)); } });
+      });
+    }
+
+    async function render(check: (container: HTMLElement) => Promise<void>) {
       const container = window.document.body.appendChild(window.document.createElement('div'));
       const root = createRoot(container);
-      const press = async (label: string, inSheet = false) => {
-        const scope = inSheet ? window.document.querySelector('[data-testid="sheet-panel"]') : container;
-        if (!scope) throw new Error('シートが見つかりません');
-        await pressIn(scope, label);
-      };
       try {
         await act(async () => root.render(createElement(DayScreen)));
-        await check({ container, press, getSaved: () => saved, replaceEvents: async events => { await act(() => setEvents(events)); } });
+        await check(container);
       } finally {
         await act(async () => root.unmount());
         container.remove();
@@ -924,7 +976,7 @@ function createDayScreenHarness() {
       }
     }
 
-    return { dispose, run };
+    return { dispose, run, render };
   } catch (error) {
     dispose();
     throw error;
