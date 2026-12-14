@@ -542,6 +542,8 @@ test('h. 動きを減らす設定でも一連の操作ができる', async ({ pa
 });
 
 const allowedText = new Set([
+  '家族', '繰り返しの項目', '食事の枠', '見本', 'カレンダーの割り当て',
+  'プライバシーポリシー', 'サポート', 'ページを開けませんでした',
   'データの消去', 'すべてのデータを消す', 'すべてのデータを消しますか？', 'やめる',
   'このiPhoneに保存した家族、カレンダーの割り当て、繰り返しの項目、その日だけの項目、持ち物、献立、記録、タイマー、設定を消します。予約した通知も取り消します。',
   '標準のカレンダーの予定は残ります。消す前の内容がiCloudのバックアップに残ることがあります。', '消したデータは戻せません。',
@@ -601,7 +603,12 @@ test('i. 表示文言は機能ラベルと見本データの許可一覧に収�
   await open(page);
   await ready(page);
   await verifyCopy(page);
-  const panel = await openBagSettings(page);
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.getByTestId('sheet-panel');
+  await expect(panel.getByRole('button', { name: 'サポート', exact: true })).toBeVisible();
+  await verifyCopy(page);
+  await panel.getByRole('button', { name: '持ち物', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '持ち物の確認を何分前に出すか' })).toBeVisible();
   await verifyCopy(page);
   await panel.getByRole('button', { name: '閉じる' }).click();
   await openClearSettings(page);
@@ -900,7 +907,13 @@ test('390×844で全ボタン・チェック・シートのつまみが縦横44�
   await verifyTapTargets(editor);
   await verifyNoOverflow(page);
   await editor.getByRole('button', { name: '閉じる' }).click();
-  const panel = await openBagSettings(page);
+  await screen.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.getByTestId('sheet-panel');
+  await expect(panel.getByRole('button', { name: 'プライバシーポリシー', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'サポート', exact: true })).toBeVisible();
+  await verifyTapTargets(panel);
+  await panel.getByRole('button', { name: '持ち物', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '持ち物の確認を何分前に出すか' })).toBeVisible();
   await verifyTapTargets(panel);
   await verifyNoOverflow(page);
   const grab = (await panel.getByTestId('sheet-grab').boundingBox())!;

@@ -12,6 +12,7 @@ import type { DayData, MealSlot, Minutes, Person, RoutineTime, RoutineVersion } 
 import { accessibilityNames, Button, Tap } from './motion';
 import { Field, Sheet, TimeFields, useTimeFields, type SheetVisibility } from './sheets';
 import { palette, styles } from './styles';
+import { supportLinks } from './supportLinks';
 import type { ClearResult } from './useDayData';
 
 const sections = {
@@ -103,6 +104,12 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, clear
         <View>
           {(Object.keys(sections) as Section[]).map(section => (
             <SettingsRow key={section} label={sections[section]} reduce={reduce} onPress={() => open({ kind: section })} />
+          ))}
+          {Object.entries(supportLinks).map(([label, url]) => (
+            <SettingsRow key={label} label={label} reduce={reduce} onPress={() => {
+              setError('');
+              void Linking.openURL(url).catch(() => setError('ページを開けませんでした'));
+            }} />
           ))}
         </View>
       )}
