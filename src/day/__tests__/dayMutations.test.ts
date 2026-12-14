@@ -13,7 +13,7 @@ import { askForTimerNotifications, cancelAllReservations, dismissDelivered, time
 import { clearedData, demoData, sampleEvents, starterData } from '../sample';
 import { clearData, compactAfterClear, loadData, saveData } from '../storage';
 import { pauseTimer, startTimer } from '../timer';
-import { buildTimeline, dayItemRowId, routineRecord } from '../timeline';
+import { buildTimeline, dayItemRowId, getTimerName, routineRecord } from '../timeline';
 
 jest.mock('react-native', () => {
   const native = jest.requireActual('react-native-web');
@@ -813,7 +813,7 @@ describe('日画面のシート', () => {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)); });
       expect(button(container, 'iPhoneの設定を開く')).toBeTruthy();
       expect(askForTimerNotifications).not.toHaveBeenCalled();
-      await pressIn(container.querySelector('[data-testid="row-routine/laundry"]')!, 'スタート');
+      await pressIn(container.querySelector('[data-testid="row-routine/laundry"]')!, 'タオルをたたむのタイマーをスタート');
       expect(askForTimerNotifications).toHaveBeenCalledTimes(1);
     });
   }, 15_000);
@@ -821,12 +821,12 @@ describe('日画面のシート', () => {
   test('対象の行で保存した30分を別の行のスタート後も表示する', async () => {
     await harness.run(twoDayItems(), async ({ container, getSaved }) => {
       const first = itemRow(container, 'item-1');
-      await pressIn(first, '20分');
-      await pressIn(first, 'スタート');
-      await pressIn(first, 'やり直し');
-      await pressIn(first, '30分');
+      await pressIn(first, `${firstTitle}のタイマー、20分`);
+      await pressIn(first, `${firstTitle}のタイマーをスタート`);
+      await pressIn(first, `${firstTitle}のタイマーをやり直し`);
+      await pressIn(first, `${firstTitle}のタイマー、30分`);
       expect(getSaved().timer).toMatchObject({ minutes: 30, status: 'idle' });
-      await pressIn(itemRow(container, 'item-2'), 'スタート');
+      await pressIn(itemRow(container, 'item-2'), `${secondTitle}のタイマーをスタート`);
       expect(getSaved().timer?.rowId).toBe(dayItemRowId('item-2'));
       expect(first.querySelector('[data-testid="timer-readout"]')?.textContent).toBe('30:00');
     });
@@ -835,12 +835,12 @@ describe('日画面のシート', () => {
   test('動作中に選んだストップウォッチを別の行のスタート後も表示する', async () => {
     await harness.run(twoDayItems(), async ({ container, getSaved }) => {
       const first = itemRow(container, 'item-1');
-      await pressIn(first, 'スタート');
-      await pressIn(first, 'ストップウォッチ');
+      await pressIn(first, `${firstTitle}のタイマーをスタート`);
+      await pressIn(first, `${firstTitle}のタイマー、ストップウォッチ`);
       expect(getSaved().timer).toMatchObject({ mode: 'stopwatch', status: 'idle' });
-      await pressIn(itemRow(container, 'item-2'), 'スタート');
+      await pressIn(itemRow(container, 'item-2'), `${secondTitle}のタイマーをスタート`);
       expect(getSaved().timer?.rowId).toBe(dayItemRowId('item-2'));
-      expect(button(first, 'ストップウォッチ').getAttribute('aria-pressed')).toBe('true');
+      expect(button(first, `${firstTitle}のタイマー、ストップウォッチ`).getAttribute('aria-pressed')).toBe('true');
     });
   });
 
@@ -848,10 +848,10 @@ describe('日画面のシート', () => {
     const timer = { day: today, rowId: dayItemRowId('item-1'), mode: 'stopwatch', minutes: 30, status: 'idle', updatedAt: 1 } as const;
     await harness.run({ ...twoDayItems(), timer }, async ({ container }) => {
       const first = itemRow(container, 'item-1');
-      await pressIn(itemRow(container, 'item-2'), 'スタート');
-      expect(button(first, 'ストップウォッチ').getAttribute('aria-pressed')).toBe('true');
-      await pressIn(first, 'カウントダウン');
-      expect(button(first, '30分').getAttribute('aria-pressed')).toBe('true');
+      await pressIn(itemRow(container, 'item-2'), `${secondTitle}のタイマーをスタート`);
+      expect(button(first, `${firstTitle}のタイマー、ストップウォッチ`).getAttribute('aria-pressed')).toBe('true');
+      await pressIn(first, `${firstTitle}のタイマー、カウントダウン`);
+      expect(button(first, `${firstTitle}のタイマー、30分`).getAttribute('aria-pressed')).toBe('true');
     });
   });
 
@@ -859,14 +859,14 @@ describe('日画面のシート', () => {
     const save = delayedSave();
     await harness.run(twoDayItems(), async ({ container, getSaved }) => {
       const first = itemRow(container, 'item-1');
-      await pressIn(first, 'スタート');
-      expect(button(first, '一時停止')).toBeTruthy();
-      await pressIn(first, 'ストップウォッチ');
+      await pressIn(first, `${firstTitle}のタイマーをスタート`);
+      expect(button(first, `${firstTitle}のタイマーを一時停止`)).toBeTruthy();
+      await pressIn(first, `${firstTitle}のタイマー、ストップウォッチ`);
       expect(getSaved().timer).toBeNull();
-      expect(button(first, 'スタート')).toBeTruthy();
+      expect(button(first, `${firstTitle}のタイマーをスタート`)).toBeTruthy();
       await save.finish();
       expect(getSaved().timer).toMatchObject({ mode: 'stopwatch', status: 'idle' });
-      expect(button(first, 'ストップウォッチ').getAttribute('aria-pressed')).toBe('true');
+      expect(button(first, `${firstTitle}のタイマー、ストップウォッチ`).getAttribute('aria-pressed')).toBe('true');
     }, save);
   });
 
@@ -877,9 +877,9 @@ describe('日画面のシート', () => {
     try {
       await harness.run({ ...twoDayItems(), timer }, async ({ container, getSaved }) => {
         const first = itemRow(container, 'item-1');
-        await pressIn(first, '20分');
+        await pressIn(first, `${firstTitle}のタイマー、20分`);
         expect(first.querySelector('[data-testid="timer-readout"]')?.textContent).toBe('20:00');
-        await pressIn(first, 'スタート');
+        await pressIn(first, `${firstTitle}のタイマーをスタート`);
         expect(getSaved().timer).toBe(timer);
         clock.mockReturnValue(5000);
         await save.finish();
@@ -895,13 +895,13 @@ describe('日画面のシート', () => {
     const save = delayedSave();
     await harness.run({ ...twoDayItems(), timer }, async ({ container, press, getSaved }) => {
       const first = itemRow(container, 'item-1');
-      await press(label);
-      await pressIn(first, 'ストップウォッチ');
+      await press(label === '閉じる' ? `${firstTitle}の終了通知を閉じる` : `${firstTitle}のタイマーをやり直し`);
+      await pressIn(first, `${firstTitle}のタイマー、ストップウォッチ`);
       expect(getSaved().timer).toBe(timer);
-      expect(button(first, 'ストップウォッチ').getAttribute('aria-pressed')).toBe('true');
+      expect(button(first, `${firstTitle}のタイマー、ストップウォッチ`).getAttribute('aria-pressed')).toBe('true');
       await save.finish();
       expect(getSaved().timer).toMatchObject({ status: 'idle', mode: 'countdown', minutes: 30 });
-      expect(button(first, 'ストップウォッチ').getAttribute('aria-pressed')).toBe('true');
+      expect(button(first, `${firstTitle}のタイマー、ストップウォッチ`).getAttribute('aria-pressed')).toBe('true');
     }, save);
   });
 
@@ -909,10 +909,10 @@ describe('日画面のシート', () => {
     const save = delayedSave();
     await harness.run(twoDayItems(), async ({ container, getSaved }) => {
       const first = itemRow(container, 'item-1');
-      await pressIn(first, 'スタート');
-      await pressIn(first, 'やり直し');
-      await pressIn(first, '20分');
-      await pressIn(first, 'スタート');
+      await pressIn(first, `${firstTitle}のタイマーをスタート`);
+      await pressIn(first, `${firstTitle}のタイマーをやり直し`);
+      await pressIn(first, `${firstTitle}のタイマー、20分`);
+      await pressIn(first, `${firstTitle}のタイマーをスタート`);
       await save.finish();
       expect(getSaved().timer).toMatchObject({ status: 'running', minutes: 20 });
     }, save);
@@ -927,7 +927,7 @@ describe('日画面のシート', () => {
     const clock = jest.spyOn(Date, 'now').mockReturnValue(start + 200);
     try {
       await harness.run(data, async ({ container, getSaved }) => {
-        const control = button(itemRow(container, 'book'), label);
+        const control = button(itemRow(container, 'book'), `${itemFields.title}のタイマーを${label}`);
         await act(async () => { control.click(); control.click(); });
         expect(waiting).toHaveLength(1);
         clock.mockReturnValue(start + 500);
@@ -953,7 +953,7 @@ describe('日画面のシート', () => {
     const clock = jest.spyOn(Date, 'now').mockReturnValue(deadline - 1);
     try {
       await harness.run(data, async ({ press, getSaved }) => {
-        await press('一時停止');
+        await press(`${itemFields.title}のタイマーを一時停止`);
         expect(getSaved().timer).toMatchObject({ status: 'finished', updatedAt: deadline });
       }, { beforeSave: async () => { clock.mockReturnValue(deadline); } });
     } finally {
@@ -970,7 +970,7 @@ describe('日画面のシート', () => {
         const readout = () => container.querySelector('[data-testid="timer-readout"]')?.textContent;
         expect(readout()).toBe('00:00');
         expect(progress.mock.lastCall?.[0].fraction).toBe(0);
-        await press('やり直し');
+        await press(`${itemFields.title}のタイマーをやり直し`);
         expect(getSaved().timer).toMatchObject({ status: 'idle', minutes: 30 });
         expect(container.textContent).not.toContain('のタイマーが終了しました');
         expect(readout()).toBe('30:00');
@@ -988,7 +988,7 @@ describe('日画面のシート', () => {
     try {
       await harness.run(data, async ({ press, container, getSaved }) => {
         expect(container.textContent).toContain('のタイマーが終了しました');
-        await press(label);
+        await press(label === '閉じる' ? 'タイマーの終了通知を閉じる' : `${itemFields.title}のタイマーをスタート`);
         expect(container.textContent).not.toContain('のタイマーが終了しました');
         expect(getSaved().timer).toEqual(label === '閉じる'
           ? { ...timer, status: 'idle', updatedAt: 300 }
@@ -1033,14 +1033,14 @@ describe('日画面のシート', () => {
       expect(panel()).toContain(`学校（${initial.people.find(p => p.id === 'mugi')!.name}）`);
       expect(panel()).toContain('Googleの同期設定のページで選ぶ');
       expect(getSaved()).toBe(initial);
-      await press('「学校」に割り当て直す', true);
+      await press('学校を「学校」に割り当て直す', true);
       expect(panel()).not.toContain('見つからないカレンダー');
       expect(getSaved().assignments).toContainEqual({ calendarId: available.id, name: '学校', personId: 'mugi' });
     }, { calendars: { status: 'allowed', calendars: [calendar, available] }, events: [outing(today, 12)] });
 
     await harness.run(assignCalendar(existingData(today), calendar, 'self'), async ({ press, container, getSaved }) => {
       await press('設定で確かめる');
-      await press('割り当てを外す', true);
+      await press('外出の割り当てを外す', true);
       expect(getSaved().assignments).toEqual([]);
       await press('閉じる', true);
       await press('カレンダーを割り当てる');
@@ -1122,7 +1122,7 @@ describe('日画面のシート', () => {
     const inFlight = new Promise<void>(resolve => { finishSaving = resolve; });
     await harness.run(twoDayItems(), async ({ press, getSaved }) => {
       await press(`${firstTitle}を編集`);
-      await press('消す', true);
+      await press(`${firstTitle}を消す`, true);
       expect(getSaved().dayItems['item-1']).toBeDefined();
       await press('閉じる', true);
       await press(`${secondTitle}を編集`);
@@ -1191,7 +1191,7 @@ function createDayScreenHarness() {
             setCalendars(result);
             return result;
           },
-          now: Date.now(), error: '', setError: jest.fn(),
+          now: Date.now(), timerName: getTimerName(displayed), error: '', setError: jest.fn(),
           update: async (change: Change, optimistic = false) => {
             if (optimistic) setPending(previous => [...previous, change]);
             saving = saving.then(async () => {

@@ -5,6 +5,8 @@ export const palette = {
   line: '#d1ded4', saturday: '#335b74', sunday: '#973c45', white: '#fff',
 };
 export const wideScreen = 780;
+// 9 targets, the page gutters (32), strip padding and border (12), and two gaps (4).
+export const inlineWeekArrowsWidth = 9 * 44 + 32 + 12 + 4;
 
 export const glassStyles = StyleSheet.create({
   surface: {
@@ -34,19 +36,23 @@ export const styles = StyleSheet.create({
   title: { color: palette.ink, fontSize: 26, fontWeight: '700', letterSpacing: -0.7 },
   titleWide: { fontSize: 32 },
   headerLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
+  compactDateLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  dateHeadingColumn: { flex: 1, minWidth: 0 },
+  dateActions: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: 4 },
   dateHeading: { fontSize: 28, lineHeight: 38, fontWeight: '700', color: palette.ink, letterSpacing: -0.85 },
+  compactDateHeading: { minHeight: 44, lineHeight: 44 },
   heading: { fontSize: 19, lineHeight: 28, fontWeight: '700', color: palette.ink, letterSpacing: -0.2 },
   dateStrip: { flexDirection: 'row', alignItems: 'center', gap: 2, padding: 5, borderRadius: 21 },
   days: { flex: 1, flexDirection: 'row' },
-  dayCell: { flex: 1, minWidth: 0 },
-  dayButton: { minHeight: 68, gap: 3, alignItems: 'center', justifyContent: 'center', borderRadius: 14, paddingHorizontal: 2, marginHorizontal: 1 },
+  dayCell: { flex: 1, minWidth: 44 },
+  dayButton: { minHeight: 68, gap: 3, alignItems: 'center', justifyContent: 'center', borderRadius: 14, paddingHorizontal: 2 },
   daySelection: { position: 'absolute', width: `${100 / 7}%`, top: 0, bottom: 0, paddingHorizontal: 1 },
   daySelected: { flex: 1, backgroundColor: 'rgba(177,209,182,0.56)', borderRadius: 14 },
   dayToday: { backgroundColor: 'rgba(149,184,156,0.16)' },
   todayDisabled: { opacity: 0.88 },
   weekday: { fontSize: 12, fontWeight: '600', color: palette.muted },
   dayNumber: { fontSize: 19, color: palette.ink, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  dateArrow: { width: 30, minHeight: 50, paddingHorizontal: 0 },
+  dateArrow: { width: 44, minHeight: 50, paddingHorizontal: 0 },
   dateDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: palette.accent },
   body: { gap: 22 },
   bodyWide: { flexDirection: 'row', gap: 32, alignItems: 'flex-start' },
@@ -70,7 +76,8 @@ export const styles = StyleSheet.create({
   node: { width: 9, height: 9, borderRadius: 6, backgroundColor: palette.accent, borderColor: '#fff', borderWidth: 1 },
   rowCard: { flex: 1, minWidth: 0, minHeight: 48, paddingLeft: 12, paddingRight: 6, paddingVertical: 2 },
   rowMain: { flexDirection: 'row', gap: 4, alignItems: 'center', minHeight: 44 },
-  rowInfo: { flex: 1, minWidth: 0, paddingVertical: 7, gap: 2, paddingRight: 4 },
+  rowInfo: { flex: 1, minWidth: 0 },
+  rowInfoContent: { paddingVertical: 7, gap: 2, paddingRight: 4, justifyContent: 'center' },
   rowTitle: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: palette.ink },
   done: { textDecorationLine: 'line-through', color: palette.muted },
   sub: { fontSize: 12, lineHeight: 18, color: palette.muted },
@@ -78,6 +85,7 @@ export const styles = StyleSheet.create({
   number: { fontVariant: ['tabular-nums'] },
   tag: { alignSelf: 'flex-start', color: palette.accent, fontSize: 11, lineHeight: 17, fontWeight: '600' },
   actions: { flexDirection: 'row', gap: 4, alignItems: 'center' },
+  tapTarget: { minWidth: 44, minHeight: 44 },
   button: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 11, borderRadius: 12 },
   buttonText: { color: palette.accent, fontWeight: '600', fontSize: 13, textAlign: 'center' },
   activeButton: { borderRadius: 12, backgroundColor: 'rgba(194,220,199,0.62)' },
@@ -118,7 +126,7 @@ export const styles = StyleSheet.create({
   sheetOverlay: { flex: 1, overflow: 'hidden', justifyContent: 'flex-end', alignItems: 'center' },
   sheetShell: { width: '100%', maxWidth: 560, maxHeight: '88%' },
   sheet: { paddingHorizontal: 20, paddingBottom: 16, flexShrink: 1 },
-  sheetGrab: { height: 30, justifyContent: 'center', ...Platform.select({ web: { touchAction: 'none', cursor: 'grab' } as ViewStyle }) },
+  sheetGrab: { height: 44, justifyContent: 'center', ...Platform.select({ web: { touchAction: 'none', cursor: 'grab' } as ViewStyle }) },
   sheetHandle: { height: 4, width: 36, borderRadius: 2, backgroundColor: '#7e9786', alignSelf: 'center' },
   sheetContent: { gap: 14, paddingTop: 8, paddingBottom: 18 },
   input: { borderWidth: 1, borderColor: '#afc4b4', color: palette.ink, backgroundColor: 'rgba(255,255,255,0.76)', borderRadius: 12, minHeight: 45, paddingHorizontal: 11, paddingVertical: 9, fontSize: 15 },

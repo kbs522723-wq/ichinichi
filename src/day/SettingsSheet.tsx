@@ -9,8 +9,8 @@ import {
 } from './dayMutations';
 import { dayKey, formatTime, weekdays } from './dates';
 import type { DayData, MealSlot, Minutes, Person, RoutineTime, RoutineVersion } from './model';
-import { Button, Tap } from './motion';
-import { Field, Sheet, TimeFields, useTimeFields } from './sheets';
+import { accessibilityNames, Button, Tap } from './motion';
+import { Field, Sheet, TimeFields, useTimeFields, type SheetVisibility } from './sheets';
 import { palette, styles } from './styles';
 import type { ClearResult } from './useDayData';
 
@@ -28,7 +28,7 @@ type Page = { kind: 'menu' | Section } | { kind: 'person' | 'routine'; id?: stri
 type Save = (change: (data: DayData, today: string) => DayData, onSaved?: () => void) => Promise<void>;
 type RoutineFields = Omit<RoutineVersion, 'routineId' | 'startsOn'>;
 
-export function SettingsSheet({ data, calendars, refreshCalendars, update, clearAll, close, reduce, initialSection }: {
+export function SettingsSheet({ data, calendars, refreshCalendars, update, clearAll, close, reduce, initialSection, visible, onDismiss }: SheetVisibility & {
   data: DayData; calendars: CalendarList | null; refreshCalendars: (request: boolean) => Promise<CalendarList | null>;
   update: (change: (previous: DayData) => DayData) => Promise<boolean>; close: () => void; reduce: boolean;
   clearAll: () => Promise<ClearResult>; initialSection?: Section;
@@ -40,6 +40,9 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, clear
   const [confirmClear, setConfirmClear] = useState(false);
   const today = dayKey(new Date());
   const routines = data.routines.filter(item => item.endsOn === undefined).sort((a, b) => a.order - b.order);
+  const versions = page.kind === 'routines' ? routines.map(item => latestRoutineVersion(data, item.id)) : [];
+  const routineNames = accessibilityNames(versions.map(version => version?.title ?? ''));
+  const personNames = accessibilityNames(data.people.map(item => item.self ? `${item.name}（本人）` : item.name));
 
   function open(next: Page) {
     if (page.kind === 'clear' && saving.current) return;
@@ -92,7 +95,7 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, clear
   const assigned = !!person && data.assignments.some(item => item.personId === person.id);
 
   return (
-    <Sheet title={title} close={close} reduce={reduce} locked={page.kind === 'clear' && busy}>
+    <Sheet title={title} visible={visible} onDismiss={onDismiss} close={close} reduce={reduce} locked={page.kind === 'clear' && busy}>
       {page.kind !== 'menu' && (
         <View style={styles.wrap}><Button label="戻る" reduce={reduce} disabled={busy} onPress={() => open({ kind: parent })} /></View>
       )}
@@ -106,8 +109,8 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, clear
       {page.kind === 'people' && (
         <>
           <View>
-            {data.people.map(item => (
-              <SettingsRow key={item.id} label={item.self ? `${item.name}（本人）` : item.name} reduce={reduce}
+            {data.people.map((item, index) => (
+              <SettingsRow key={item.id} label={personNames[index]} reduce={reduce}
                 onPress={() => open({ kind: 'person', id: item.id })}>
                 <View style={styles.personTop}>
                   <View style={[styles.personDot, { backgroundColor: item.color }]} />
@@ -130,21 +133,21 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, clear
         <>
           <View>
             {routines.map((item, index) => {
-              const version = latestRoutineVersion(data, item.id);
+              const version = versions[index];
               if (!version) return null;
               const days = version.weekdays ? weekdays.filter((_, day) => version.weekdays?.includes(day)).join('・') : '毎日';
               return (
                 <View key={item.id} style={layout.routineRow}>
-                  <SettingsRow label={version.title} reduce={reduce} disabled={busy} bordered={false}
+                  <SettingsRow label={routineNames[index]} reduce={reduce} disabled={busy} bordered={false}
                     onPress={() => open({ kind: 'routine', id: item.id })}>
                     <Text style={styles.rowTitle}>{version.title}</Text>
                     <Text style={styles.sub}>{days}　{timeLabel(version.time)}</Text>
                     {version.startsOn > today && <Text style={styles.tag}>明日から反映</Text>}
                   </SettingsRow>
                   <View style={styles.wrap}>
-                    <Button label="上へ" reduce={reduce} disabled={busy || index === 0}
+                    <Button label="上へ" accessibilityLabel={`${routineNames[index]}を上へ`} reduce={reduce} disabled={busy || index === 0}
                       onPress={() => void save(previous => moveRoutine(previous, item.id, -1))} />
-                    <Button label="下へ" reduce={reduce} disabled={busy || index === routines.length - 1}
+                    <Button label="下へ" accessibilityLabel={`${routineNames[index]}を下へ`} reduce={reduce} disabled={busy || index === routines.length - 1}
                       onPress={() => void save(previous => moveRoutine(previous, item.id, 1))} />
                   </View>
                 </View>
@@ -225,17 +228,18 @@ function BagSettings({ data, busy, reduce, save }: {
 }) {
   const [name, setName] = useState('');
   const items = [...data.bagItems].sort((a, b) => a.order - b.order);
+  const names = accessibilityNames(items.map(item => item.title));
   return (
     <>
       {items.map((item, index) => (
         <View key={item.id} testID="bag-settings-item" style={[styles.field, layout.divider]}>
           <Text style={styles.rowTitle}>{item.title}</Text>
           <View style={styles.wrap}>
-            <Button label="上へ" reduce={reduce} disabled={busy || index === 0}
+            <Button label="上へ" accessibilityLabel={`${names[index]}を上へ`} reduce={reduce} disabled={busy || index === 0}
               onPress={() => void save(previous => moveBagItem(previous, item.id, -1))} />
-            <Button label="下へ" reduce={reduce} disabled={busy || index === items.length - 1}
+            <Button label="下へ" accessibilityLabel={`${names[index]}を下へ`} reduce={reduce} disabled={busy || index === items.length - 1}
               onPress={() => void save(previous => moveBagItem(previous, item.id, 1))} />
-            <Button label="消す" reduce={reduce} disabled={busy}
+            <Button label="消す" accessibilityLabel={`${names[index]}を消す`} reduce={reduce} disabled={busy}
               onPress={() => void save(previous => removeBagItem(previous, item.id))} />
           </View>
         </View>
@@ -328,7 +332,7 @@ function PersonForm({ initial, assigned, reduce, busy, submit, remove }: {
       {assigned && !initial?.self && <Text style={styles.sub}>カレンダーの割り当てを外すと消せます</Text>}
       <View style={styles.wrap}>
         <Button label="保存" primary reduce={reduce} disabled={busy || !name.trim()} onPress={() => submit({ name: name.trim(), color, self })} />
-        {initial && !initial.self && !assigned && <Button label="消す" reduce={reduce} disabled={busy} onPress={remove} />}
+        {initial && !initial.self && !assigned && <Button label="消す" accessibilityLabel={`${initial.name}を消す`} reduce={reduce} disabled={busy} onPress={remove} />}
       </View>
     </>
   );
@@ -405,7 +409,7 @@ function RoutineForm({ initial, reduce, busy, submit, remove }: {
           if (!time || !valid) return;
           submit({ title: title.trim(), kind, time, weekdays: days.length === weekdays.length ? undefined : days, duration: minutes, timer });
         }} />
-        {initial && <Button label="消す" reduce={reduce} disabled={busy} onPress={remove} />}
+        {initial && <Button label="消す" accessibilityLabel={`${initial.title}を消す`} reduce={reduce} disabled={busy} onPress={remove} />}
       </View>
     </>
   );
@@ -448,31 +452,35 @@ function CalendarAssignments({ data, calendars, refresh, reduce, save, busy }: {
   );
 
   const missing = missingCalendarAssignments(data.assignments, calendars);
+  const missingNames = accessibilityNames(missing.map(({ assignment }) => assignment.name));
+  const calendarNames = accessibilityNames(calendars.calendars.map(calendar => calendar.name));
+  const personNames = accessibilityNames(data.people.map(person => person.name));
   return (
     <>
-      {missing.map(({ assignment, candidate }) => (
+      {missing.map(({ assignment, candidate }, index) => (
         <View key={assignment.calendarId} style={styles.field}>
           <Text style={styles.fieldLabel}>見つからないカレンダー</Text>
           <Text style={styles.bodyText}>{assignment.name}（{data.people.find(person => person.id === assignment.personId)?.name}）</Text>
           <View style={styles.wrap}>
-            {candidate && <Button reduce={reduce} label={`「${candidate.name}」に割り当て直す`} disabled={busy}
+            {candidate && <Button reduce={reduce} label={`「${candidate.name}」に割り当て直す`}
+              accessibilityLabel={`${missingNames[index]}を「${candidate.name}」に割り当て直す`} disabled={busy}
               onPress={() => void save(previous => reassignCalendar(previous, assignment.calendarId, candidate.id, calendars))} />}
-            <Button reduce={reduce} label="割り当てを外す" disabled={busy}
+            <Button reduce={reduce} label="割り当てを外す" accessibilityLabel={`${missingNames[index]}の割り当てを外す`} disabled={busy}
               onPress={() => void save(previous => unassignCalendar(previous, assignment.calendarId))} />
           </View>
         </View>
       ))}
       {!calendars.calendars.length && <Text style={styles.sub}>カレンダーがありません</Text>}
-      {calendars.calendars.map(calendar => {
+      {calendars.calendars.map((calendar, index) => {
         const assigned = data.assignments.find(item => item.calendarId === calendar.id)?.personId;
         return (
           <View key={calendar.id} style={styles.field}>
             <Text style={styles.bodyText}>{calendar.name}</Text>
             <View style={styles.wrap}>
-              <Button reduce={reduce} label="未割り当て" selected={!assigned} disabled={busy}
+              <Button reduce={reduce} label="未割り当て" accessibilityLabel={`${calendarNames[index]}を未割り当てにする`} selected={!assigned} disabled={busy}
                 onPress={() => void save(previous => unassignCalendar(previous, calendar.id))} />
-              {data.people.map(person => (
-                <Button key={person.id} reduce={reduce} label={person.name} selected={assigned === person.id}
+              {data.people.map((person, personIndex) => (
+                <Button key={person.id} reduce={reduce} label={person.name} accessibilityLabel={`${calendarNames[index]}を${personNames[personIndex]}に割り当てる`} selected={assigned === person.id}
                   disabled={busy} onPress={() => void save(previous => assignCalendar(previous, calendar, person.id))} />
               ))}
             </View>

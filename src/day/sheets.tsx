@@ -25,7 +25,9 @@ const anchorGap = 7;
 // 足さないと中身が送れる量（2026-12-06 のシミュレータでは31）で止まり、境目に届かない。
 const keyboardRoom = 200;
 
-export function Sheet({ title, close, reduce, locked = false, children }: PropsWithChildren<{
+export type SheetVisibility = { visible: boolean; onDismiss: () => void };
+
+export function Sheet({ title, close, reduce, visible, onDismiss, locked = false, children }: PropsWithChildren<SheetVisibility & {
   title: string; close: () => void; reduce: boolean; locked?: boolean;
 }>) {
   const { height } = useWindowDimensions();
@@ -145,7 +147,7 @@ export function Sheet({ title, close, reduce, locked = false, children }: PropsW
     return () => { show.remove(); hide.remove(); };
   }, [reveal]);
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => dismiss()} statusBarTranslucent>
+    <Modal visible={visible} onDismiss={onDismiss} transparent animationType="none" onRequestClose={() => dismiss()} statusBarTranslucent>
       {/* キーボードが出たらシートを持ち上げる。無いと編集シートの下半分（メモ・保存）が隠れる（2026-12-06 の iOS の画面テストで発見）。 */}
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetOverlay}>
         <GlassScrim style={reduce ? undefined : scrimMotion} />
@@ -333,7 +335,7 @@ export function EditDayItem({ item, reduce, save, remove }: {
           if (!title.trim() || !time || !validDuration) return;
           void submit(() => save({ title: title.trim(), kind, time, duration: minutes, timer, note: note || undefined }));
         }} />
-        {item && <Button label="消す" reduce={reduce} disabled={busy} onPress={() => void submit(() => remove(item.id))} />}
+        {item && <Button label="消す" accessibilityLabel={`${item.title}を消す`} reduce={reduce} disabled={busy} onPress={() => void submit(() => remove(item.id))} />}
       </View>
     </>
   );

@@ -1,12 +1,12 @@
-import { createElement, useEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { createElement, useEffect, useRef, useState, type PropsWithChildren, type RefObject } from 'react';
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View, type HostInstance, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing, FadeInDown, FadeInLeft, FadeInRight, FadeOut, LinearTransition, cancelAnimation, useAnimatedStyle, useSharedValue,
   withRepeat, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 
 import { Glass } from './glass';
-import { palette, styles, wideScreen } from './styles';
+import { inlineWeekArrowsWidth, palette, styles, wideScreen } from './styles';
 
 export function useLessMotion(): boolean {
   const [reduce, setReduce] = useState(true);
@@ -53,26 +53,39 @@ export function DaySelection({ index, reduce }: { index: number; reduce: boolean
   );
 }
 
-export function Tap({ children, reduce, label, onPress, disabled, disabledStyle, selected, checked, gloss, style, contentStyle, testID }: PropsWithChildren<{
-  reduce: boolean; label: string; onPress: () => void; disabled?: boolean; selected?: boolean;
+export type TapRef = RefObject<HostInstance | null>;
+
+// 同じ題名を登録できる。一覧の中で重なった名前だけに、表示順を添える。
+export function accessibilityNames(titles: string[]) {
+  const counts = new Map<string, number>();
+  for (const title of titles) counts.set(title, (counts.get(title) ?? 0) + 1);
+  return titles.map((title, index) => counts.get(title) === 1 ? title : `${title}（一覧の${index + 1}番目）`);
+}
+
+export function Tap({ children, reduce, label, accessibilityLabel = label, buttonRef, onPress, disabled, disabledStyle, selected, checked, gloss, style, contentStyle, testID }: PropsWithChildren<{
+  reduce: boolean; label: string; accessibilityLabel?: string; buttonRef?: TapRef; onPress: (source: TapRef) => void; disabled?: boolean; selected?: boolean;
   disabledStyle?: StyleProp<ViewStyle>; checked?: boolean; gloss?: boolean;
   style?: StyleProp<ViewStyle>; contentStyle?: StyleProp<ViewStyle>; testID?: string;
 }>) {
+  const localRef = useRef<HostInstance>(null);
+  const source = buttonRef ?? localRef;
   const press = useSharedValue(0);
   const motion = useAnimatedStyle(() => ({ transform: [{ scale: 1 - press.value * 0.04 }] }));
   const sheen = useAnimatedStyle(() => ({ opacity: press.value * 0.68, transform: [{ translateY: (press.value - 1) * 4 }] }));
   return (
     <Animated.View style={[style, !reduce && motion]}>
       <Pressable
+        ref={source}
         testID={testID}
-        accessibilityLabel={label}
+        accessibilityLabel={accessibilityLabel}
         accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
         aria-checked={checked}
         aria-pressed={selected}
-        accessibilityState={{ disabled, selected }}
-        style={[contentStyle, disabled && (disabledStyle ?? styles.disabled)]}
+        aria-disabled={disabled}
+        accessibilityState={{ checked, disabled, selected }}
+        style={[styles.tapTarget, contentStyle, disabled && (disabledStyle ?? styles.disabled)]}
         disabled={disabled}
-        onPress={onPress}
+        onPress={() => onPress(source)}
         onPressIn={() => { if (!reduce) press.value = withTiming(1, { duration: 85 }); }}
         onPressOut={() => { press.value = reduce ? 0 : withSpring(0, { damping: 22, stiffness: 290 }); }}
       >
@@ -87,12 +100,13 @@ export function Tap({ children, reduce, label, onPress, disabled, disabledStyle,
   );
 }
 
-export function Button({ label, reduce, onPress, selected, primary, disabled, disabledStyle, style }: {
-  label: string; reduce: boolean; onPress: () => void; selected?: boolean; primary?: boolean;
+export function Button({ label, accessibilityLabel, buttonRef, reduce, onPress, selected, primary, disabled, disabledStyle, style }: {
+  label: string; accessibilityLabel?: string; buttonRef?: TapRef; reduce: boolean; onPress: (source: TapRef) => void; selected?: boolean; primary?: boolean;
   disabled?: boolean; disabledStyle?: StyleProp<ViewStyle>; style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <Tap label={label} reduce={reduce} onPress={onPress} disabled={disabled} disabledStyle={disabledStyle} selected={selected} gloss={!primary}>
+    <Tap label={label} accessibilityLabel={accessibilityLabel} buttonRef={buttonRef} reduce={reduce} onPress={onPress}
+      disabled={disabled} disabledStyle={disabledStyle} selected={selected} gloss={!primary}>
       <Glass small>
         <View style={[styles.button, selected && styles.activeButton, primary && styles.primaryButton, style]}>
           <Text style={[styles.buttonText, primary && styles.primaryText]}>{label}</Text>
@@ -114,7 +128,7 @@ export function CheckMark({ checked, reduce, square }: { checked: boolean; reduc
     <View style={[styles.checkbox, square && styles.bagBox, checked && styles.checkOn]}>
       {checked && (
         <>
-          <Animated.View style={[styles.checkFill, square && { borderRadius: 4 }, !reduce && fill]} />
+          <Animated.View testID="check-fill" style={[styles.checkFill, square && { borderRadius: 4 }, !reduce && fill]} />
           <View style={styles.tick}>
             <Animated.View style={[styles.tickStart, reduce ? { height: 7 } : start]} />
             <Animated.View style={[styles.tickEnd, reduce ? { width: 11 } : end]} />
@@ -125,7 +139,7 @@ export function CheckMark({ checked, reduce, square }: { checked: boolean; reduc
   );
 }
 
-export function EditButton({ label, reduce, onPress }: { label: string; reduce: boolean; onPress: () => void }) {
+export function EditButton({ label, reduce, onPress }: { label: string; reduce: boolean; onPress: (source: TapRef) => void }) {
   return (
     <Tap label={label} reduce={reduce} onPress={onPress} contentStyle={styles.check}>
       <View pointerEvents="none" style={styles.pencil}>
@@ -181,6 +195,12 @@ function Bone({ width, height }: { width: ViewStyle['width']; height: number }) 
 
 // The exported HTML shows the skeleton before React Native Web can measure the window.
 const skeletonMedia = `
+  @media (width < ${inlineWeekArrowsWidth}px) {
+    [data-testid="skeleton-strip-arrow"] { display: none; }
+  }
+  @media (min-width: ${inlineWeekArrowsWidth}px) {
+    [data-testid="skeleton-heading-arrow"] { display: none; }
+  }
   @media (min-width: ${wideScreen}px) {
     [data-testid="day-scroll"] > div { padding-top: 36px; }
     [data-testid="skeleton-body"] { flex-direction: row; gap: 32px; align-items: flex-start; }
@@ -192,6 +212,11 @@ const skeletonMedia = `
 `;
 
 export function Skeleton({ wide, reduce, width }: { wide: boolean; reduce: boolean; width: number }) {
+  function arrow(inStrip: boolean) {
+    if (Platform.OS !== 'web' && (width >= inlineWeekArrowsWidth) !== inStrip) return null;
+    return <View testID={inStrip ? 'skeleton-strip-arrow' : 'skeleton-heading-arrow'}
+      style={[styles.bone, { width: 44, height: 50 }]} />;
+  }
   const shift = useSharedValue(-0.9);
   useEffect(() => {
     shift.value = -0.9;
@@ -206,15 +231,21 @@ export function Skeleton({ wide, reduce, width }: { wide: boolean; reduce: boole
       <View style={styles.head}>
         <View testID="skeleton-title" style={[styles.bone, styles.skeletonTitle, wide && styles.skeletonTitleWide]} />
         <Glass style={styles.dateStrip}>
-          <Bone width={30} height={44} />
+          {arrow(true)}
           <View style={[styles.days, { alignItems: 'center', justifyContent: 'space-around', minHeight: 68 }]}>
             {Array.from({ length: 7 }, (_, index) => <Bone key={index} width="8%" height={40} />)}
           </View>
-          <Bone width={30} height={44} />
+          {arrow(true)}
         </Glass>
-        <View style={[styles.spread, { minHeight: 46 }]}>
-          <Bone width={173} height={27} />
-          <Bone width={50} height={34} />
+        <View style={[styles.compactDateLine, { minHeight: 46 }]}>
+          <View style={styles.dateHeadingColumn}>
+            <View style={[styles.bone, { width: 173, maxWidth: '100%', height: 27 }]} />
+          </View>
+          <View style={styles.dateActions}>
+            {arrow(false)}
+            <Bone width={50} height={34} />
+            {arrow(false)}
+          </View>
         </View>
       </View>
       <View testID="skeleton-body" style={[styles.body, wide && styles.bodyWide]}>
