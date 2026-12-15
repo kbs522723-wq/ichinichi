@@ -1,7 +1,6 @@
 # 繰り返しの項目をその日だけ編集して完了にし、アプリを終了して開き直しても残る。
 # 続けて時刻を変え、完了を外し、翌日に移って戻り、もう一度開き直しても残る。
-# 2026-12-07 時点で Mac が無く、この流れは一度も回していない（未確認）。
-# iPhone 版は初回に架空の見本を入れる。カレンダーの予定は読まないので、予定と持ち物の行は出ない。
+# iOS シミュレータの CI で、初期データに含まれる毎日の項目「カーテンを開ける」を使う。
 appId: com.hotori.ichinichi
 name: 編集と完了が開き直しても残る
 onFlowComplete:
@@ -9,10 +8,10 @@ onFlowComplete:
 ---
 - launchApp:
     clearState: true
-- extendedWaitUntil:
-    visible:
-      id: day-screen
-    timeout: 60000
+- runFlow: common/finish-onboarding.yaml
+- scrollUntilVisible:
+    element: カーテンを開けるを編集
+    direction: DOWN
 - tapOn: カーテンを開けるを編集
 - tapOn:
     id: routine-title
@@ -26,11 +25,14 @@ onFlowComplete:
 # メモは複数行なので hideKeyboard では閉じない。シートはキーボードの上に持ち上がるので、そのまま保存を押す。
 - tapOn: 保存
 - extendedWaitUntil:
-    visible: Blinds
+    visible: Blindsを編集
     timeout: 10000
-- assertVisible: window
-- assertVisible: 日だけ変更
+- assertVisible: '.*window.*'
+- assertVisible: '.*日だけ変更.*'
 - tapOn: Blindsの完了
+- assertVisible:
+    text: Blindsの完了
+    checked: true
 - takeScreenshot: routine-before-relaunch
 - stopApp
 - launchApp
@@ -38,10 +40,10 @@ onFlowComplete:
     visible:
       id: day-screen
     timeout: 60000
-- assertVisible: Blinds
-- assertVisible: window
-- assertVisible: 日だけ変更
-- assertNotVisible: カーテンを開ける
+- assertVisible: Blindsを編集
+- assertVisible: '.*window.*'
+- assertVisible: '.*日だけ変更.*'
+- assertNotVisible: カーテンを開けるを編集
 - assertVisible:
     text: Blindsの完了
     checked: true
@@ -63,19 +65,25 @@ onFlowComplete:
     checked: false
 
 # 翌日へ移ると、その日だけの変更は出ず、元の題名に戻る。
-- evalScript: ${const d = new Date(Date.now() + 86400000); output.tomorrow = (d.getMonth() + 1) + '月' + d.getDate() + '日（' + ['日', '月', '火', '水', '木', '金', '土'][d.getDay()] + '）'}
-- tapOn: ${output.tomorrow}
+# 再起動後の帯は今日から始まる。日付ボタンだけを数えると、左から2番目が必ず翌日。
+- scrollUntilVisible:
+    element:
+      id: date-strip
+    direction: UP
+- tapOn:
+    id: 'date-[0-9]{4}-[0-9]{2}-[0-9]{2}'
+    index: 1
 - extendedWaitUntil:
-    visible: カーテンを開ける
+    visible: カーテンを開けるを編集
     timeout: 10000
-- assertNotVisible: Blinds
-- assertNotVisible: window
+- assertNotVisible: Blindsを編集
+- assertNotVisible: '.*window.*'
 - takeScreenshot: routine-next-day
 
 # 今日に戻り、開き直しても時刻の変更と完了の取り消しが残る。
 - tapOn: 今日
 - extendedWaitUntil:
-    visible: Blinds
+    visible: Blindsを編集
     timeout: 10000
 - stopApp
 - launchApp
@@ -83,8 +91,8 @@ onFlowComplete:
     visible:
       id: day-screen
     timeout: 60000
-- assertVisible: Blinds
-- assertVisible: window
+- assertVisible: Blindsを編集
+- assertVisible: '.*window.*'
 - assertVisible: ごろ
 - assertVisible:
     text: Blindsの完了

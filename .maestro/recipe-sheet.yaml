@@ -1,4 +1,4 @@
-# 夕食のレシピのシートを開いて閉じる。
+# iOS シミュレータの CI で、空の夕食にレシピを登録し、開いて閉じる。
 appId: com.hotori.ichinichi
 name: レシピのシートを開いて閉じる
 onFlowComplete:
@@ -6,20 +6,72 @@ onFlowComplete:
 ---
 - launchApp:
     clearState: true
-- extendedWaitUntil:
-    visible:
-      id: day-screen
-    timeout: 60000
+- runFlow: common/finish-onboarding.yaml
 - scrollUntilVisible:
-    element: レシピを見る
+    element: 夕食を編集
     direction: DOWN
-- tapOn: レシピを見る
+- tapOn: 夕食を編集
+- assertVisible:
+    id: sheet-panel
+- takeScreenshot: recipe-editor
+
+# 各欄は同じ名前の見出しと入力欄の順に並ぶ。下側に入力し、上側の見出しを押してキーボードを閉じる。
+- tapOn:
+    text: 料理名（1行に1品）
+    below: 料理名（1行に1品）
+- inputText: Soup
+- tapOn:
+    text: 料理名（1行に1品）
+    index: 0
+- scrollUntilVisible:
+    element:
+      text: 材料（品名：分量）
+      below: 材料（品名：分量）
+    direction: DOWN
+- tapOn:
+    text: 材料（品名：分量）
+    below: 材料（品名：分量）
+- inputText: Corn
+- tapOn:
+    text: 材料（品名：分量）
+    index: 0
+- scrollUntilVisible:
+    element:
+      text: 作り方（1行に1手順）
+      below: 作り方（1行に1手順）
+    direction: DOWN
+- tapOn:
+    text: 作り方（1行に1手順）
+    below: 作り方（1行に1手順）
+- inputText: Stir
+- tapOn:
+    text: 作り方（1行に1手順）
+    index: 0
+- scrollUntilVisible:
+    element: 保存
+    direction: DOWN
+- takeScreenshot: recipe-before-save
+- tapOn: 保存
+- extendedWaitUntil:
+    notVisible:
+      id: sheet-panel
+    timeout: 10000
+
+- scrollUntilVisible:
+    element: 夕食のレシピを見る
+    direction: DOWN
+- tapOn: 夕食のレシピを見る
 - extendedWaitUntil:
     visible: 材料
     timeout: 10000
+- assertVisible: Soup
+- assertVisible: Corn
 - assertVisible: 作り方
+- assertVisible: Stir
 - takeScreenshot: recipe-open
 - tapOn: 閉じる
 - extendedWaitUntil:
-    notVisible: 材料
+    notVisible:
+      id: sheet-panel
     timeout: 10000
+- assertVisible: 夕食のレシピを見る

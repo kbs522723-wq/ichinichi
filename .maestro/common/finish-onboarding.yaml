@@ -1,0 +1,20 @@
+# 初期化して起動した直後に、3画面の案内を最後まで進める。
+appId: com.hotori.ichinichi
+---
+- extendedWaitUntil:
+    visible:
+      id: onboarding-sheet
+    timeout: 60000
+- tapOn: 次へ
+- assertVisible: カレンダーの予定
+- tapOn: 次へ
+- assertVisible: 繰り返しと持ち物の見本
+- tapOn: 始める
+- extendedWaitUntil:
+    notVisible:
+      id: onboarding-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: day-screen
+    timeout: 60000
