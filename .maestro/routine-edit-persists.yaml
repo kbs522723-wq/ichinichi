@@ -1,6 +1,7 @@
 # 繰り返しの項目をその日だけ編集して完了にし、アプリを終了して開き直しても残る。
 # 続けて時刻を変え、完了を外し、翌日に移って戻り、もう一度開き直しても残る。
 # iOS シミュレータの CI で、初期データに含まれる毎日の項目「カーテンを開ける」を使う。
+# iOS の Maestro 2.13.0 では完了しても checked 属性が false のままなので、対象ボタンの text から状態を読む。
 appId: com.hotori.ichinichi
 name: 編集と完了が開き直しても残る
 onFlowComplete:
@@ -48,9 +49,9 @@ onFlowComplete:
 - assertVisible: '.*window.*'
 - assertVisible: '.*日だけ変更.*'
 - tapOn: Blindsの完了
-- assertVisible:
+- copyTextFrom:
     text: Blindsの完了
-    checked: true
+- assertTrue: ${/,\s*checked$/.test(maestro.copiedText)}
 - takeScreenshot: routine-before-relaunch
 - stopApp
 - launchApp
@@ -62,9 +63,9 @@ onFlowComplete:
 - assertVisible: '.*window.*'
 - assertVisible: '.*日だけ変更.*'
 - assertNotVisible: カーテンを開けるを編集
-- assertVisible:
+- copyTextFrom:
     text: Blindsの完了
-    checked: true
+- assertTrue: ${/,\s*checked$/.test(maestro.copiedText)}
 - takeScreenshot: routine-after-relaunch
 
 # 時刻を変える。iOS の時刻は回して選ぶ部品で操作が不安定なので、指定を「目安」に切り替える。
@@ -86,9 +87,9 @@ onFlowComplete:
 
 # 完了を外す。
 - tapOn: Blindsの完了
-- assertVisible:
+- copyTextFrom:
     text: Blindsの完了
-    checked: false
+- assertTrue: ${/,\s*unchecked$/.test(maestro.copiedText)}
 
 # 翌日へ移ると、その日だけの変更は出ず、元の題名に戻る。
 # 再起動後の帯は今日から始まる。日付ボタンだけを数えると、左から2番目が必ず翌日。
@@ -120,7 +121,7 @@ onFlowComplete:
 - assertVisible: Blindsを編集
 - assertVisible: '.*window.*'
 - assertVisible: ごろ
-- assertVisible:
+- copyTextFrom:
     text: Blindsの完了
-    checked: false
+- assertTrue: ${/,\s*unchecked$/.test(maestro.copiedText)}
 - takeScreenshot: routine-after-second-relaunch
