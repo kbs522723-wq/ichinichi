@@ -18,12 +18,30 @@ onFlowComplete:
 - eraseText: 30
 # 日本語の入力はシミュレータのキーボードに左右されるので、英字で入れる。
 - inputText: Blinds
+# 見出しを押してキーボードを閉じ、時刻のホイールより下にあるメモ欄まで送る。
+- tapOn:
+    text: 題名
+    index: 0
+- scrollUntilVisible:
+    element:
+      id: routine-note
+    direction: DOWN
 - tapOn:
     id: routine-note
 - inputText: window
-- takeScreenshot: routine-typed
-# メモは複数行なので hideKeyboard では閉じない。シートはキーボードの上に持ち上がるので、そのまま保存を押す。
+- takeScreenshot: routine-note-typed
+- tapOn:
+    text: メモ
+    index: 0
+- scrollUntilVisible:
+    element: 保存
+    direction: DOWN
+- takeScreenshot: routine-before-save
 - tapOn: 保存
+- extendedWaitUntil:
+    notVisible:
+      id: sheet-panel
+    timeout: 10000
 - extendedWaitUntil:
     visible: Blindsを編集
     timeout: 10000
@@ -53,7 +71,15 @@ onFlowComplete:
 # 見本で「ごろ」と出る項目はほかに無いので、変わったことを「ごろ」で確かめる。
 - tapOn: Blindsを編集
 - tapOn: 目安
+- scrollUntilVisible:
+    element: 保存
+    direction: DOWN
+- takeScreenshot: routine-before-approx-save
 - tapOn: 保存
+- extendedWaitUntil:
+    notVisible:
+      id: sheet-panel
+    timeout: 10000
 - extendedWaitUntil:
     visible: ごろ
     timeout: 10000
