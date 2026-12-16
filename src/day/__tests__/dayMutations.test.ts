@@ -3,12 +3,12 @@ import { listCalendars, readEvents, type CalendarList, type ReadCalendarEvent } 
 import {
   addBagItem, moveBagItem, removeBagItem, setBagLeadMinutes,
   addDayItem, addPerson, addRoutine, assignCalendar, changeBagEvent, changeRoutineForDay, editDayItem, editPerson, editRoutine,
-  hasSampleItems, insertSamples, latestRoutineVersion, moveRoutine, newDayItemId, removeDayItem, removePerson, removeRoutine,
+  dayItemCopyCandidates, makeDayItemDraft, hasSampleItems, insertSamples, latestRoutineVersion, moveRoutine, newDayItemId, removeDayItem, removePerson, removeRoutine,
   removeSamples, setBagSkipped, timelineEntryOptions, toggleCompletion, unassignCalendar,
   type DayItemFields,
 } from '../dayMutations';
 import { dateLabel, localDate, offsetDay, weekdays } from '../dates';
-import { type DayData, type RoutineVersion, type Timer, recordKey } from '../model';
+import { type DayData, type DayItem, type RoutineVersion, type Timer, recordKey } from '../model';
 import { askForTimerNotifications, cancelAllReservations, dismissDelivered, timerNotifications } from '../notifications';
 import { clearedData, demoData, sampleEvents, starterData } from '../sample';
 import { clearData, compactAfterClear, loadData, saveData } from '../storage';
@@ -189,6 +189,51 @@ test('本人を付け替え、本人の印を外す操作では本人がいな�
 });
 
 const itemFields = { title: '試しの項目', kind: 'routine', time: { mode: 'exact', minute: 425 }, timer: 10 } as const;
+
+test('写す先の日と空の題名を除き、新しい日から同じ日は時刻順に候補を並べる', () => {
+  const base: DayItem = { ...itemFields, day: yesterday, order: 0, id: 'early' };
+  const dayItems: DayData['dayItems'] = {
+    older: { ...base, day: offsetDay(yesterday, -1), title: '買い物', id: 'older' },
+    noon: { ...base, time: { mode: 'approx', minute: 720 }, title: '食事', id: 'noon' },
+    here: { ...base, day: today, title: '今日だけ', id: 'here' },
+    blank: { ...base, title: '　 ', id: 'blank' },
+    band: { ...base, time: { mode: 'band', band: '朝' }, title: '散歩', id: 'band' },
+    early: base,
+    future: { ...base, day: tomorrow, title: '通院', id: 'future' },
+  };
+  expect(dayItemCopyCandidates(dayItems, today).map(item => item.id)).toEqual(['future', 'early', 'band', 'noon', 'older']);
+  expect(dayItemCopyCandidates({ here: dayItems.here, blank: dayItems.blank }, today)).toEqual([]);
+});
+
+test('前後の空白を除いた題名と種類が同じなら最新の1件を残す', () => {
+  const latest: DayItem = { ...itemFields, day: today, id: 'latest', order: 1, title: '　読書 ' };
+  const dayItems: DayData['dayItems'] = {
+    latest,
+    early: { ...latest, id: 'early', title: '読書', time: { mode: 'exact', minute: 400 } },
+    otherKind: { ...latest, id: 'otherKind', title: '読書', kind: 'chore', order: 2 },
+    old: { ...latest, id: 'old', title: '読書', day: yesterday },
+    sameTime: { ...latest, id: 'sameTime', title: '読書', order: 0 },
+  };
+  expect(dayItemCopyCandidates(dayItems, tomorrow).map(item => item.id)).toEqual(['latest', 'otherKind']);
+});
+
+test('重複を除いた候補を表示順に30件まで返す', () => {
+  const dayItems: DayData['dayItems'] = {};
+  for (let i = 32; i >= 0; i--) {
+    const id = String(i);
+    dayItems[id] = { ...itemFields, day: yesterday, id, title: `用事${i}`, order: i };
+  }
+  dayItems.duplicate = { ...dayItems['0'], id: 'duplicate', day: offsetDay(yesterday, -1) };
+  expect(dayItemCopyCandidates(dayItems, today).map(item => item.id)).toEqual(Array.from({ length: 30 }, (_, i) => String(i)));
+});
+
+test('写した下書きには入力6項目だけが入り、元の日付・id・並び順・完了は入らない', () => {
+  const editable = { ...itemFields, duration: 25, note: '返す本を選ぶ' };
+  const source = { ...editable, id: 'book', day: yesterday, order: 7, completedAt: 42 };
+  const draft = makeDayItemDraft(source);
+  expect(draft).toStrictEqual(editable);
+  expect(draft.time).not.toBe(source.time);
+});
 
 test('対象の題名・時刻・メモをその日だけ変えても終了が残る', () => {
   const data = addDayItem(demoData(today), today, 'book', itemFields);

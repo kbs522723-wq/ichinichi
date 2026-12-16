@@ -322,7 +322,10 @@ export default function DayScreen() {
                   </View>
                 </View>
                 <View style={styles.timeline}>
-                  <Text accessibilityRole="header" style={styles.heading}>時系列</Text>
+                  <View style={styles.spread}>
+                    <Text accessibilityRole="header" style={styles.heading}>時系列</Text>
+                    <Button label="項目を足す" reduce={reduce} primary onPress={source => open({ kind: 'dayItem', day: selected }, source)} />
+                  </View>
                   <View style={styles.tracks} testID="timeline">
                     <View pointerEvents="none" style={[styles.rule, { left: timeWidth + 13.5 }]} />
                     {timeline.rows.map((row, index) => {
@@ -442,16 +445,17 @@ export default function DayScreen() {
                       ))}
                     </>
                   )}
-                  <View style={styles.wrap}>
-                    <Button label="項目を足す" reduce={reduce} primary onPress={source => open({ kind: 'dayItem', day: selected }, source)} />
-                    {entries?.showRoutineRegistration && (
-                      <Button label="繰り返しの項目を登録する" reduce={reduce}
-                        onPress={source => open({ kind: 'settings', initialSection: 'routines' }, source)} />
-                    )}
-                    {entries?.showSamples && <Button label="見本を入れる" reduce={reduce} onPress={() => {
-                      void update(previous => insertSamples(previous, today));
-                    }} />}
-                  </View>
+                  {(entries?.showRoutineRegistration || entries?.showSamples) && (
+                    <View style={styles.wrap} testID="timeline-setup-actions">
+                      {entries.showRoutineRegistration && (
+                        <Button label="繰り返しの項目を登録する" reduce={reduce}
+                          onPress={source => open({ kind: 'settings', initialSection: 'routines' }, source)} />
+                      )}
+                      {entries.showSamples && <Button label="見本を入れる" reduce={reduce} onPress={() => {
+                        void update(previous => insertSamples(previous, today));
+                      }} />}
+                    </View>
+                  )}
                 </View>
               </View>
             </Animated.View>
@@ -468,9 +472,9 @@ export default function DayScreen() {
             skip={() => changeRoutine(sheet.day, sheet.row, {}, true)} />
         </Sheet>
       )}
-      {sheet?.kind === 'dayItem' && (
+      {sheet?.kind === 'dayItem' && data && (
         <Sheet {...modalProps} title={sheet.item ? '項目の編集' : '項目を足す'} close={close} reduce={reduce}>
-          <EditDayItem key={`${sheet.day}/${sheet.item?.id ?? 'new'}`} item={sheet.item} reduce={reduce}
+          <EditDayItem key={`${sheet.day}/${sheet.item?.id ?? 'new'}`} item={sheet.item} day={sheet.day} dayItems={data.dayItems} reduce={reduce}
             save={fields => {
               const { day, item } = sheet;
               if (item) return saveForSheet(previous => editDayItem(previous, day, item.id, fields));

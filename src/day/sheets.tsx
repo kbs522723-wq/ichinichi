@@ -4,7 +4,7 @@ import type { HostInstance, ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, type DayItemFields, type PreparedMeal } from './dayMutations';
+import { dayItemCopyCandidates, makeDayItemDraft, makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, type DayItemFields, type PreparedMeal } from './dayMutations';
 import { dateLabel, formatTime } from './dates';
 import { Glass, GlassScrim } from './glass';
 import { mealKey, type Band, type DayChange, type DayData, type DayItem, type Meal, type Minutes, type Time, type TimelineRow } from './model';
@@ -279,14 +279,16 @@ export function EditRoutine({ row, reduce, save, skip }: {
 
 const timerLengths: Minutes[] = [10, 15, 20, 30];
 
-export function EditDayItem({ item, reduce, save, remove }: {
-  item?: DayItem; reduce: boolean; save: (fields: DayItemFields) => Promise<boolean>; remove: (id: string) => Promise<boolean>;
+export function EditDayItem({ item, day, dayItems, reduce, save, remove }: {
+  item?: DayItem; day: string; dayItems: DayData['dayItems']; reduce: boolean;
+  save: (fields: DayItemFields) => Promise<boolean>; remove: (id: string) => Promise<boolean>;
 }) {
   const [title, setTitle] = useState(item?.title ?? '');
   const [kind, setKind] = useState<DayItem['kind']>(item?.kind ?? 'routine');
   const [duration, setDuration] = useState(item?.duration?.toString() ?? '');
   const [timer, setTimer] = useState(item?.timer);
   const [note, setNote] = useState(item?.note ?? '');
+  const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -306,8 +308,46 @@ export function EditDayItem({ item, reduce, save, remove }: {
     }
   }
 
+  function copy(candidate: DayItem) {
+    const draft = makeDayItemDraft(candidate);
+    setTitle(draft.title);
+    setKind(draft.kind);
+    fields.setMode(draft.time.mode);
+    fields.setBand(draft.time.mode === 'band' ? draft.time.band : '朝');
+    fields.setValue(draft.time.mode === 'band' ? '07:00' : formatTime(draft.time.minute));
+    setDuration(draft.duration?.toString() ?? '');
+    setTimer(draft.timer);
+    setNote(draft.note ?? '');
+    setError(false);
+    setChoosing(false);
+  }
+
+  if (choosing) {
+    const candidates = dayItemCopyCandidates(dayItems, day);
+    return (
+      <>
+        <Button label="項目の入力に戻る" reduce={reduce} onPress={() => setChoosing(false)} />
+        {!candidates.length && <Text style={styles.sub}>写せる項目がありません</Text>}
+        {candidates.map(candidate => {
+          const { time, title } = candidate;
+          const clock = time.mode === 'band' ? time.band : formatTime(time.minute) + (time.mode === 'approx' ? 'ごろ' : '');
+          const when = `${dateLabel(candidate.day)}　${clock}`;
+          const kindLabel = candidate.kind === 'routine' ? '日課' : '家事';
+          return (
+            <Tap key={candidate.id} label={`${when}　${kindLabel}　${title}を写す`} reduce={reduce} onPress={() => copy(candidate)}>
+              <Glass small style={styles.personCard}>
+                <Text style={styles.sub}>{when}　{kindLabel}</Text>
+                <Text style={styles.rowTitle}>{title}</Text>
+              </Glass>
+            </Tap>
+          );
+        })}
+      </>
+    );
+  }
   return (
     <>
+      {!item && <Button label="ほかの日の項目から写す" reduce={reduce} disabled={busy} onPress={() => setChoosing(true)} />}
       <Field label="題名" value={title} onChange={setTitle} />
       <View style={styles.field}>
         <Text style={styles.fieldLabel}>種類</Text>

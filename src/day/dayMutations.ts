@@ -86,6 +86,33 @@ export function addDayItem(data: DayData, day: string, id: string, fields: DayIt
   return { ...data, dayItems: { ...data.dayItems, [id]: { ...fields, id, day, order } } };
 }
 
+// 時系列と同様、時間帯だけの項目はその時間帯の末尾に置く。
+function itemMinute({ time }: DayItem): number {
+  return time.mode === 'band' ? { 朝: 719.5, 昼: 1019.5, 夜: 1439.5 }[time.band] : time.minute;
+}
+
+function compareItemTime(a: DayItem, b: DayItem): number {
+  return itemMinute(a) - itemMinute(b) || a.order - b.order;
+}
+
+export function dayItemCopyCandidates(dayItems: DayData['dayItems'], destinationDay: string): DayItem[] {
+  const latest = new Map<string, DayItem>();
+  for (const item of Object.values(dayItems)) {
+    const title = item.title.trim();
+    if (item.day === destinationDay || !title) continue;
+    const key = `${item.kind}/${title}`;
+    const previous = latest.get(key);
+    if (!previous || item.day > previous.day || (item.day === previous.day && compareItemTime(item, previous) > 0)) {
+      latest.set(key, item);
+    }
+  }
+  return [...latest.values()].sort((a, b) => b.day.localeCompare(a.day) || compareItemTime(a, b)).slice(0, 30);
+}
+
+export function makeDayItemDraft({ title, kind, time, duration, timer, note }: DayItem): DayItemFields {
+  return { title, kind, time: { ...time }, duration, timer, note };
+}
+
 function stopRowTimer(timer: DayData['timer'], day: string, rowId: string, at = Date.now()): DayData['timer'] {
   return timer?.day === day && timer.rowId === rowId ? stopTimer(timer, 'reset', at) : timer;
 }

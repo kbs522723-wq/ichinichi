@@ -784,6 +784,93 @@ async function openWithoutItems(page: Page) {
   await page.reload();
 }
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
+  test(`${viewport.width}×${viewport.height}で「項目を足す」は時系列見出しの右端に1つあり、縦横44以上に収まる`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openWithoutItems(page);
+    const heading = page.getByRole('heading', { name: '時系列', exact: true });
+    const add = page.getByRole('button', { name: '項目を足す', exact: true });
+    await expect(add).toHaveCount(1);
+    const title = (await heading.boundingBox())!;
+    const button = (await add.boundingBox())!;
+    const tracks = (await timeline(page).boundingBox())!;
+    expect(button.x).toBeGreaterThan(title.x + title.width);
+    expect(button.y + button.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
+    expect(button.x + button.width).toBeCloseTo(tracks.x + tracks.width, 0);
+    expect(button.width).toBeGreaterThanOrEqual(44);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.y + button.height).toBeLessThanOrEqual(tracks.y);
+    const footer = page.getByTestId('timeline-setup-actions');
+    await expect(footer.getByRole('button')).toHaveText(['繰り返しの項目を登録する', '見本を入れる']);
+    expect((await footer.boundingBox())!.y).toBeGreaterThanOrEqual(tracks.y + tracks.height);
+    await verifyNoOverflow(page);
+    await footer.getByRole('button', { name: '見本を入れる' }).click();
+    await expect(footer).toHaveCount(0);
+  });
+}
+
+test('ほかの日の項目を下書きに写し、保存した日だけに未完了の項目が増える', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const add = page.getByRole('button', { name: '項目を足す', exact: true });
+  const panel = page.getByTestId('sheet-panel');
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  const field = (name: string) => panel.getByRole('textbox', { name, exact: true });
+  const copy = button('ほかの日の項目から写す');
+  const row = timeline(page).getByTestId(/^row-day-item\//);
+  await add.click();
+  await field('題名').fill('本棚の整理');
+  await copy.click();
+  await expect(panel.getByText('写せる項目がありません')).toBeVisible();
+  await button('項目の入力に戻る').click();
+  await expect(field('題名')).toHaveValue('本棚の整理');
+  await button('家事').click();
+  await button('目安').click();
+  await field('時刻（HH:MM）').fill('15:10');
+  await field('所要時間の目安（分）').fill('25');
+  await button('20分').click();
+  await field('メモ').fill('借りた本を分ける');
+  await button('保存').click();
+  await row.getByRole('checkbox').click();
+  await expect(row.getByRole('checkbox')).toBeChecked();
+
+  await selectTomorrow(page);
+  const candidate = panel.getByRole('button', { name: /12月4日（金）.*15:10ごろ.*本棚の整理を写す/ });
+  await add.click();
+  await copy.click();
+  await expect(candidate.getByText(/12月4日（金）.*15:10ごろ/)).toBeVisible();
+  await candidate.click();
+  await button('閉じる').click();
+  await expect(add).toBeFocused();
+  await expect(row).toHaveCount(0);
+  await add.click();
+  await expect(field('題名')).toHaveValue('');
+  await copy.click();
+  await candidate.click();
+  await expect(field('題名')).toHaveValue('本棚の整理');
+  for (const name of ['家事', '目安', '20分']) await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+  await expect(field('時刻（HH:MM）')).toHaveValue('15:10');
+  await expect(field('所要時間の目安（分）')).toHaveValue('25');
+  await expect(field('メモ')).toHaveValue('借りた本を分ける');
+  await field('メモ').fill('下の段を片付ける');
+  await button('保存').click();
+  await expect(add).toBeFocused();
+  await expect(row.getByText('下の段を片付ける')).toBeVisible();
+  await expect(row.getByRole('checkbox')).not.toBeChecked();
+
+  await page.reload();
+  await expect(row.getByRole('checkbox')).toBeChecked();
+  await row.getByRole('button', { name: '本棚の整理を編集' }).click();
+  await expect(copy).toHaveCount(0);
+  await expect(field('メモ')).toHaveValue('借りた本を分ける');
+  await button('閉じる').click();
+  await selectTomorrow(page);
+  await expect(row.getByTestId('row-title')).toHaveText('本棚の整理');
+  await expect(row.getByText('下の段を片付ける')).toBeVisible();
+});
+
 test('食事だけの日でも登録の入口を開き、その日だけの項目を追加・編集・完了・削除できる', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -990,6 +1077,18 @@ test('幅444では日付送りが帯の両端にあり、見出しと今日が�
 
 test.describe('読み込み前の骨組み', () => {
   test.use({ javaScriptEnabled: false });
+  test('時系列見出しの右に追加ボタンの骨組みが並ぶ', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('./');
+    const bones = page.getByTestId('skeleton-timeline-heading').locator(':scope > *');
+    await expect(bones).toHaveCount(2);
+    const title = (await bones.first().boundingBox())!;
+    const button = (await bones.last().boundingBox())!;
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.x).toBeGreaterThan(title.x + title.width);
+    expect(button.y + button.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
+  });
+
   test('日付送りが狭い幅では今日の両側、幅444では日付の帯に出る', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto('./');

@@ -262,7 +262,10 @@ export function Skeleton({ wide, reduce, width }: { wide: boolean; reduce: boole
           </View>
         </View>
         <View style={styles.timeline}>
-          <View style={{ height: 28, justifyContent: 'center' }}><Bone width={62} height={19} /></View>
+          <View style={styles.spread} testID="skeleton-timeline-heading">
+            <Bone width={62} height={19} />
+            <Bone width={88} height={44} />
+          </View>
           <View style={styles.tracks}>
             <View testID="skeleton-rule" style={[styles.rule, styles.skeletonRule, wide && styles.skeletonRuleWide]} />
             {Array.from({ length: 14 }, (_, index) => (
