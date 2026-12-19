@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { DatabaseSync } from 'node:sqlite';
-import { completeOnboarding } from '../dayMutations';
-import { defaultSettings, type DayData, type Timer } from '../model';
+import { completeOnboarding, removeMeal } from '../dayMutations';
+import { defaultSettings, mealKey, type DayData, type Timer } from '../model';
 import { demoData, sampleItems, starterData } from '../sample';
 import { migrateDatabase, MigrationError } from '../sqliteMigrations';
 import type { SqlExecutor, SqliteStore } from '../sqliteStore';
@@ -322,6 +322,20 @@ test('保存のトランザクションに失敗したら接続を閉じ、次�
   expect(snapshot(reader)).toEqual(before);
   await storage.saveData(today, previous, next);
   expect(connect).toHaveBeenCalledTimes(2);
+  expect(await storage.loadData(today)).toStrictEqual(next);
+});
+
+test('献立の鍵を消して保存すると SQLite は該当の1行だけを DELETE する', async () => {
+  const db = openDatabase();
+  await populateVersion2(db);
+  const writes: string[] = [];
+  const storage = createDayStorage(async () => nodeStore(db, sql => writes.push(sql)));
+  const before = await storage.loadData(today);
+  expect(before.meals[mealKey(today, '夕食')]).toBeDefined();
+  writes.length = 0;
+  const next = removeMeal(before, today, '夕食');
+  await storage.saveData(today, before, next);
+  expect(writes).toEqual(['DELETE FROM meals WHERE id = ?']);
   expect(await storage.loadData(today)).toStrictEqual(next);
 });
 

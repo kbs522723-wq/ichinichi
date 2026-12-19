@@ -225,7 +225,7 @@ export function makeMealDraft(destination: Pick<Meal, 'day' | 'slot' | 'time' | 
     copied: source.day !== destination.day,
     day: destination.day, slot: destination.slot, time: { ...destination.time }, note: destination.note ?? '',
     dishes: source.dishes.join('\n'), prep: source.prepMinutes?.toString() ?? '',
-    ingredients: recipe?.ingredients.map(pair => pair.join('：')).join('\n') ?? '',
+    ingredients: recipe?.ingredients.map(([name, amount]) => amount ? `${name}：${amount}` : name).join('\n') ?? '',
     steps: recipe?.steps.join('\n') ?? '', recipeNote: recipe?.note ?? '', source: recipe?.source ?? '',
     recipeMinutes: recipe?.minutes !== undefined && recipe.minutes > 0 ? recipe.minutes : undefined,
   };
@@ -243,8 +243,8 @@ export function prepareMeal(draft: ReturnType<typeof makeMealDraft>): PreparedMe
   const meal: Meal = { day: draft.day, slot: draft.slot, time: { ...draft.time }, note: draft.note, dishes, prepMinutes };
   if (![draft.ingredients, draft.steps, draft.recipeNote, draft.source].some(text => text.trim())) return { meal, copied: draft.copied };
   const ingredients = lines(draft.ingredients).map((line): [string, string] => {
-    const [name, ...amount] = line.split('：');
-    return [name.trim(), amount.join('：')];
+    const separator = line.search(/[:：]/);
+    return separator < 0 ? [line, ''] : [line.slice(0, separator).trim(), line.slice(separator + 1).trim()];
   });
   const steps = lines(draft.steps);
   if (!ingredients.length || ingredients.some(([name]) => !name) || !steps.length) {
@@ -267,6 +267,14 @@ export function saveMeal(data: DayData, { meal, copied }: PreparedMeal): DayData
     || previous.dishes.some((dish, index) => dish !== meal.dishes[index]));
   const prepCompletedAt = replacedDishes ? undefined : previous?.prepCompletedAt;
   return { ...data, meals: { ...data.meals, [key]: { ...meal, prepCompletedAt } } };
+}
+
+export function removeMeal(data: DayData, day: string, slot: MealSlot): DayData {
+  const key = mealKey(day, slot);
+  if (!data.meals[key]) return data;
+  const meals = { ...data.meals };
+  delete meals[key];
+  return { ...data, meals };
 }
 
 export function toggleCompletion(data: DayData, day: string, row: CompletableRow, at: number): DayData {

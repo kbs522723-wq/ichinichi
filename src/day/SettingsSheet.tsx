@@ -1,6 +1,7 @@
 import { useRef, useState, type PropsWithChildren } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { missingCalendarAssignments } from './calendarAssignments';
+import { ConfirmDelete } from './ConfirmDelete';
 import type { CalendarList } from './calendarSource';
 import {
   addBagItem, bagLeadMinuteOptions, moveBagItem, nextBagItemId, removeBagItem, setBagLeadMinutes,
@@ -200,7 +201,8 @@ export function SettingsSheet({ data, calendars, refreshCalendars, update, clear
       {page.kind === 'samples' && (
         <View style={styles.wrap}>
           {hasSampleItems(data)
-            ? <Button label="見本を一括で消す" reduce={reduce} disabled={busy} onPress={() => void save(removeSamples)} />
+            ? <ConfirmDelete label="見本を一括で消す" deleteName="見本を一括で消す" cancelName="見本を消すのをやめる"
+                question="見本の繰り返しの項目と持ち物を消しますか？" reduce={reduce} disabled={busy} onDelete={() => void save(removeSamples)} />
             : <Button label="見本を入れる" primary reduce={reduce} disabled={busy} onPress={() => void save(insertSamples)} />}
         </View>
       )}
@@ -234,8 +236,18 @@ function BagSettings({ data, busy, reduce, save }: {
   data: DayData; busy: boolean; reduce: boolean; save: Save;
 }) {
   const [name, setName] = useState('');
+  const [confirmations, setConfirmations] = useState(() => new Set<string>());
+  const editingDisabled = busy || confirmations.size > 0;
   const items = [...data.bagItems].sort((a, b) => a.order - b.order);
   const names = accessibilityNames(items.map(item => item.title));
+  function markConfirmation(id: string, open: boolean) {
+    setConfirmations(previous => {
+      const next = new Set(previous);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
   return (
     <>
       {items.map((item, index) => (
@@ -246,15 +258,16 @@ function BagSettings({ data, busy, reduce, save }: {
               onPress={() => void save(previous => moveBagItem(previous, item.id, -1))} />
             <Button label="下へ" accessibilityLabel={`${names[index]}を下へ`} reduce={reduce} disabled={busy || index === items.length - 1}
               onPress={() => void save(previous => moveBagItem(previous, item.id, 1))} />
-            <Button label="消す" accessibilityLabel={`${names[index]}を消す`} reduce={reduce} disabled={busy}
-              onPress={() => void save(previous => removeBagItem(previous, item.id))} />
+            <ConfirmDelete question={`${item.title}を消しますか？`} deleteName={`${names[index]}を消す`}
+              reduce={reduce} disabled={busy} onChange={open => markConfirmation(item.id, open)}
+              onDelete={() => void save(previous => removeBagItem(previous, item.id), () => markConfirmation(item.id, false))} />
           </View>
         </View>
       ))}
       <View style={styles.field}>
         <Field label="品物の名前" value={name} onChange={setName} />
         <View style={styles.wrap}>
-          <Button label="足す" primary reduce={reduce} disabled={busy || !name.trim()}
+          <Button label="足す" primary reduce={reduce} disabled={editingDisabled || !name.trim()}
             onPress={() => void save(previous => addBagItem(previous, nextBagItemId(previous), name),
               () => setName(current => current === name ? '' : current))} />
         </View>
@@ -263,7 +276,7 @@ function BagSettings({ data, busy, reduce, save }: {
         <Text accessibilityRole="header" style={styles.fieldLabel}>持ち物の確認を何分前に出すか</Text>
         <View style={styles.wrap}>
           {bagLeadMinuteOptions.map(minutes => (
-            <Button key={minutes} label={`${minutes}分`} reduce={reduce} disabled={busy}
+            <Button key={minutes} label={`${minutes}分`} reduce={reduce} disabled={editingDisabled}
               selected={data.settings.bagLeadMinutes === minutes}
               onPress={() => void save(previous => setBagLeadMinutes(previous, minutes))} />
           ))}
@@ -316,6 +329,7 @@ function PersonForm({ initial, assigned, reduce, busy, submit, remove }: {
   const [name, setName] = useState(initial?.name ?? '');
   const [color, setColor] = useState<string>(initial?.color ?? colors[0][1]);
   const [self, setSelf] = useState(initial?.self ?? false);
+  const [confirming, setConfirming] = useState(false);
   return (
     <>
       <Field label="呼び名" value={name} onChange={setName} />
@@ -338,8 +352,9 @@ function PersonForm({ initial, assigned, reduce, busy, submit, remove }: {
       </View>
       {assigned && !initial?.self && <Text style={styles.sub}>カレンダーの割り当てを外すと消せます</Text>}
       <View style={styles.wrap}>
-        <Button label="保存" primary reduce={reduce} disabled={busy || !name.trim()} onPress={() => submit({ name: name.trim(), color, self })} />
-        {initial && !initial.self && !assigned && <Button label="消す" accessibilityLabel={`${initial.name}を消す`} reduce={reduce} disabled={busy} onPress={remove} />}
+        <Button label="保存" primary reduce={reduce} disabled={busy || confirming || !name.trim()} onPress={() => submit({ name: name.trim(), color, self })} />
+        {initial && !initial.self && !assigned && <ConfirmDelete question={`${initial.name}を消しますか？`}
+          deleteName={`${initial.name}を消す`} reduce={reduce} disabled={busy} onChange={setConfirming} onDelete={remove} />}
       </View>
     </>
   );
@@ -365,6 +380,7 @@ function RoutineForm({ initial, reduce, busy, submit, remove }: {
   submit: (fields: RoutineFields) => void; remove: () => void;
 }) {
   const [title, setTitle] = useState(initial?.title ?? '');
+  const [confirming, setConfirming] = useState(false);
   const [kind, setKind] = useState(initial?.kind ?? 'routine');
   const [days, setDays] = useState(initial?.weekdays ?? allDays);
   const [duration, setDuration] = useState(initial?.duration?.toString() ?? '');
@@ -412,11 +428,12 @@ function RoutineForm({ initial, reduce, busy, submit, remove }: {
         </View>
       </View>
       <View style={styles.wrap}>
-        <Button label="保存" primary reduce={reduce} disabled={busy || !valid} onPress={() => {
+        <Button label="保存" primary reduce={reduce} disabled={busy || confirming || !valid} onPress={() => {
           if (!time || !valid) return;
           submit({ title: title.trim(), kind, time, weekdays: days.length === weekdays.length ? undefined : days, duration: minutes, timer });
         }} />
-        {initial && <Button label="消す" accessibilityLabel={`${initial.title}を消す`} reduce={reduce} disabled={busy} onPress={remove} />}
+        {initial && <ConfirmDelete question={`${initial.title}を消しますか？`} deleteName={`${initial.title}を消す`}
+          reduce={reduce} disabled={busy} onChange={setConfirming} onDelete={remove} />}
       </View>
     </>
   );

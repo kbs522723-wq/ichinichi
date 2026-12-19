@@ -4,6 +4,7 @@ import type { HostInstance, ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+import { ConfirmDelete } from './ConfirmDelete';
 import { dayItemCopyCandidates, makeDayItemDraft, makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, type DayItemFields, type PreparedMeal } from './dayMutations';
 import { dateLabel, formatTime } from './dates';
 import { Glass, GlassScrim } from './glass';
@@ -293,6 +294,7 @@ export function EditDayItem({ item, day, dayItems, reduce, save, remove }: {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const fields = useTimeFields(item?.time ?? { mode: 'exact', minute: 420 });
+  const [confirming, setConfirming] = useState(false);
   const minutes = duration.trim() ? Number(duration) : undefined;
   const validDuration = minutes === undefined || (/^\d+$/.test(duration.trim()) && Number.isSafeInteger(minutes) && minutes > 0);
 
@@ -370,12 +372,13 @@ export function EditDayItem({ item, day, dayItems, reduce, save, remove }: {
       <Field label="メモ" value={note} onChange={setNote} multiline />
       {error && <Text accessibilityRole="alert" style={styles.alert}>変更を保存できませんでした</Text>}
       <View style={styles.wrap}>
-        <Button label="保存" primary reduce={reduce} disabled={busy || !title.trim() || !fields.parsed || !validDuration} onPress={() => {
+        <Button label="保存" primary reduce={reduce} disabled={busy || confirming || !title.trim() || !fields.parsed || !validDuration} onPress={() => {
           const time = fields.parsed;
           if (!title.trim() || !time || !validDuration) return;
           void submit(() => save({ title: title.trim(), kind, time, duration: minutes, timer, note: note || undefined }));
         }} />
-        {item && <Button label="消す" accessibilityLabel={`${item.title}を消す`} reduce={reduce} disabled={busy} onPress={() => void submit(() => remove(item.id))} />}
+        {item && <ConfirmDelete question={`${item.title}を消しますか？`} deleteName={`${item.title}を消す`}
+          reduce={reduce} disabled={busy} onChange={setConfirming} onDelete={() => void submit(() => remove(item.id))} />}
       </View>
     </>
   );
@@ -410,29 +413,39 @@ export function RecipeContent({ meal }: { meal: Meal }) {
   );
 }
 
-export function EditMeal({ meal, meals, reduce, save }: {
+export function EditMeal({ meal, meals, reduce, save, remove }: {
   meal: Meal; meals: DayData['meals']; reduce: boolean; save: (edit: PreparedMeal) => Promise<boolean>;
+  remove: () => Promise<boolean>;
 }) {
   const fields = useTimeFields(meal.time);
   const [draft, setDraft] = useState(() => makeMealDraft(meal, meal));
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const submitting = useRef(false);
   function change(field: 'dishes' | 'prep' | 'note' | 'ingredients' | 'steps' | 'recipeNote' | 'source') {
     return (text: string) => {
       setDraft(previous => ({ ...previous, [field]: text }));
       setError('');
     };
   }
-  async function submit() {
-    if (!fields.parsed || busy) return;
-    const result = prepareMeal({ ...draft, time: fields.parsed });
-    if ('error' in result) { setError(result.error); return; }
+  async function submit(action: () => Promise<boolean>) {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
-    if (!await save(result)) {
+    setError('');
+    if (!await action()) {
+      submitting.current = false;
       setError('変更を保存できませんでした');
       setBusy(false);
     }
+  }
+  function saveDraft() {
+    if (!fields.parsed || confirming) return;
+    const result = prepareMeal({ ...draft, time: fields.parsed });
+    if ('error' in result) { setError(result.error); return; }
+    void submit(() => save(result));
   }
   if (choosing) {
     const candidates = mealCopyCandidates(meals, meal.day);
@@ -461,7 +474,7 @@ export function EditMeal({ meal, meals, reduce, save }: {
   }
   return (
     <>
-      <Button label="ほかの日の献立から写す" reduce={reduce} disabled={busy} onPress={() => setChoosing(true)} />
+      <Button label="ほかの日の献立から写す" reduce={reduce} disabled={busy || confirming} onPress={() => setChoosing(true)} />
       <Field label="料理名（1行に1品）" value={draft.dishes} onChange={change('dishes')} multiline />
       <TimeFields fields={fields} reduce={reduce} />
       <Field label="調理時間（分）" value={draft.prep} onChange={change('prep')} numeric />
@@ -471,7 +484,12 @@ export function EditMeal({ meal, meals, reduce, save }: {
       <Field label="注意書き" value={draft.recipeNote} onChange={change('recipeNote')} multiline />
       <Field label="出典" value={draft.source} onChange={change('source')} />
       {!!error && <Text accessibilityRole="alert" style={styles.alert}>{error}</Text>}
-      <Button label="保存" primary reduce={reduce} disabled={!fields.parsed || busy} onPress={() => void submit()} />
+      <View style={styles.wrap}>
+        <Button label="保存" primary reduce={reduce} disabled={!fields.parsed || busy || confirming} onPress={saveDraft} />
+        {meals[mealKey(meal.day, meal.slot)] && <ConfirmDelete question={`${meal.slot}の献立を消しますか？`}
+          deleteName={`${meal.slot}の献立を消す`} reduce={reduce} disabled={busy}
+          onChange={setConfirming} onDelete={() => void submit(remove)} />}
+      </View>
     </>
   );
 }

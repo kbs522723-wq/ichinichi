@@ -711,9 +711,12 @@ describe('日画面のシート', () => {
     });
   });
 
-  test('日付が変わり保存を読み直している間は設定に読み込み中と出し、元の保存と通知を保つ', async () => {
+  test('日付変更だけでは保存を読み直さず、明示的な再読み込み中は消去を止めて元の保存と通知を保つ', async () => {
     let date = today;
     const state = prepareClear(() => date);
+    const initial = clearedData();
+    initial.dayItems = twoDayItems().dayItems;
+    jest.mocked(loadData).mockResolvedValueOnce(initial);
     await harness.render(async (container, rerender) => {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 670)); });
       const panel = () => document.querySelector<HTMLElement>('[data-testid="sheet-panel"]')!;
@@ -725,8 +728,11 @@ describe('日画面のシート', () => {
       const loading = delayedSave();
       jest.mocked(loadData).mockImplementationOnce(async () => { await loading.beforeSave(); return saved; });
       jest.mocked(timerNotifications.identifiers).mockClear();
+      const loadsBeforeDateChange = jest.mocked(loadData).mock.calls.length;
       date = tomorrow;
       await rerender();
+      expect(loadData).toHaveBeenCalledTimes(loadsBeforeDateChange);
+      await act(async () => state().retry());
       expect(loadData).toHaveBeenLastCalledWith(tomorrow);
       try {
         await pressIn(panel(), '消す');
@@ -1167,6 +1173,7 @@ describe('日画面のシート', () => {
     const inFlight = new Promise<void>(resolve => { finishSaving = resolve; });
     await harness.run(twoDayItems(), async ({ press, getSaved }) => {
       await press(`${firstTitle}を編集`);
+      await press(`${firstTitle}を消す`, true);
       await press(`${firstTitle}を消す`, true);
       expect(getSaved().dayItems['item-1']).toBeDefined();
       await press('閉じる', true);

@@ -42,6 +42,8 @@ async function clearReservations(sync: (io: TimerSyncIO) => Promise<void>, io: T
 }
 
 export function useDayData(today: string, selected: string, days: string[]) {
+  const seedDay = useRef(today);
+  useLayoutEffect(() => { seedDay.current = today; }, [today]);
   const [saved, setSaved] = useState<DayData | null>(null);
   const [pending, setPending] = useState<Update[]>([]);
   const committed = useRef<DayData | null>(null);
@@ -65,7 +67,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
     now: Date.now,
     read: () => committed.current,
     async write(previous, next) {
-      await saveData(today, previous, next);
+      await saveData(seedDay.current, previous, next);
       committed.current = next;
       setSaved(next);
     },
@@ -73,7 +75,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
     onError: operation => setOperationError({
       save: '変更を保存できませんでした', schedule: '通知を予約できませんでした', cancel: '通知を取り消せませんでした',
     }[operation]),
-  }), [today]);
+  }), []);
 
   useEffect(() => {
     installNotificationHandler();
@@ -97,7 +99,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
     void queue.enqueue(async () => {
       if (!current) return;
       try {
-        const data = await loadData(today);
+        const data = await loadData(seedDay.current);
         if (!current) return;
         committed.current = data;
         setSaved(data);
@@ -118,7 +120,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       current = false;
       clearTimeout(timeout);
     };
-  }, [boot, queue, timerIO, today]);
+  }, [boot, queue, timerIO]);
 
   const refreshCalendars = useCallback(async (request = false) => {
     const sequence = ++calendarListSequence.current;
@@ -183,7 +185,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
       return await queue.enqueue(async sync => {
         let next: DayData;
         try {
-          next = await clearData(today);
+          next = await clearData(seedDay.current);
         } catch {
           return 'failed';
         }
@@ -207,7 +209,7 @@ export function useDayData(today: string, selected: string, days: string[]) {
     } finally {
       clearing.current = false;
     }
-  }, [queue, timerIO, today]);
+  }, [queue, timerIO]);
 
   const timer = saved?.timer;
   useEffect(() => {

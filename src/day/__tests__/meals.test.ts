@@ -1,4 +1,4 @@
-import { makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, saveMeal, setMealSlot } from '../dayMutations';
+import { makeMealDraft, mealCopyCandidates, prepareMeal, recipePrepMinutes, removeMeal, saveMeal, setMealSlot } from '../dayMutations';
 import { offsetDay } from '../dates';
 import { mealKey, type DayData, type Meal, type MealSlot } from '../model';
 import { demoData } from '../sample';
@@ -20,6 +20,50 @@ function prepared(draft: ReturnType<typeof makeMealDraft>) {
   if ('error' in result) throw new Error(result.error);
   return result;
 }
+
+test('removeMeal は指定した日と食事だけを除き、無い鍵では元のデータを返す', () => {
+  const data = demoData(day);
+  const next = removeMeal(data, day, '夕食');
+  const { meals, ...otherTables } = data;
+  for (const key of Object.keys(otherTables) as (keyof typeof otherTables)[]) expect(next[key]).toBe(data[key]);
+  expect(Object.keys(next.meals)).toEqual(Object.keys(meals).filter(key => key !== dinnerKey));
+  for (const key of Object.keys(next.meals)) expect(next.meals[key]).toBe(meals[key]);
+  expect(meals[dinnerKey]).toBeDefined();
+  expect(removeMeal(next, day, '夕食')).toBe(next);
+});
+
+test('献立を消すと調理スタートが消え、食事は既定の時刻・表示設定に戻る', () => {
+  const data = demoData(day);
+  const time = exact(1230);
+  const enabled = removeMeal(setMealSlot(data, '夕食', { enabled: true, time }), day, '夕食');
+  expect(mealRow(enabled).meal).toEqual({ day, slot: '夕食', time, dishes: [] });
+  expect(buildTimeline(day, enabled, []).rows.map(row => row.id)).not.toContain('prep/夕食');
+  const disabled = removeMeal(setMealSlot(data, '夕食', { enabled: false, time }), day, '夕食');
+  expect(buildTimeline(day, disabled, []).rows.map(row => row.id)).not.toContain('meal/夕食');
+});
+
+test.each([
+  ['豚肉:200g', '豚肉', '200g'], ['豚肉：200g', '豚肉', '200g'], [' 豚肉 : 200g ', '豚肉', '200g'],
+  ['塩', '塩', ''], ['酢:砂糖:塩', '酢', '砂糖:塩'], ['酢：砂糖:塩：水', '酢', '砂糖:塩：水'],
+])('材料「%s」は最初の区切りだけで品名と分量に分ける', (ingredients, name, amount) => {
+  const meal = demoData(day).meals[dinnerKey];
+  expect(prepared({ ...makeMealDraft(meal, meal), ingredients }).meal.recipe!.ingredients).toEqual([[name, amount]]);
+});
+
+test('材料「:200g」は品名が空なので保存できない', () => {
+  const meal = demoData(day).meals[dinnerKey];
+  expect(prepareMeal({ ...makeMealDraft(meal, meal), ingredients: ':200g' })).toEqual({ error: '材料と作り方を1行以上入れてください' });
+});
+
+test('旧版の「豚肉:200g」を開くと末尾に区切りが付かず、再保存で分量が直る', () => {
+  const meal = demoData(day).meals[dinnerKey];
+  meal.recipe!.ingredients = [['豚肉:200g', '']];
+  const draft = makeMealDraft(meal, meal);
+  expect(draft.ingredients).toBe('豚肉:200g');
+  const saved = prepared(draft).meal;
+  expect(saved.recipe!.ingredients).toEqual([['豚肉', '200g']]);
+  expect(makeMealDraft(saved, saved).ingredients).toBe('豚肉：200g');
+});
 
 test('使わない枠は空の日だけ消え、登録済みの時刻は既定を変えても残る', () => {
   const data = emptyData();

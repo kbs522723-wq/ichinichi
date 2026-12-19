@@ -104,6 +104,18 @@ async function closeRecipe(page: Page) {
   await expect(page.getByRole('heading', { name: 'レシピ', exact: true })).toHaveCount(0);
 }
 
+async function openDeleteConfirmation(panel: Locator, name: string, cancelName: string) {
+  const remove = panel.getByRole('button', { name, exact: true });
+  await remove.scrollIntoViewIfNeeded();
+  const before = (await remove.boundingBox())!;
+  await remove.click();
+  await expect(panel.getByRole('button', { name: cancelName, exact: true })).toBeFocused();
+  const after = (await remove.boundingBox())!;
+  expect(after.x >= before.x + before.width || before.x >= after.x + after.width ||
+    after.y >= before.y + before.height || before.y >= after.y + after.height).toBe(true);
+  return remove;
+}
+
 test('a. スケルトンが表示されてから本画面に切り替わる', async ({ page }) => {
   await open(page);
   await expect(page.getByTestId('day-skeleton')).toBeVisible();
@@ -362,6 +374,8 @@ test('1つチェックした日は、設定でその品物を消しても1/5と�
   const panel = await openBagSettings(page);
   const key = panel.getByTestId('bag-settings-item').filter({ hasText: '鍵' });
   await panel.getByRole('button', { name: '鍵を消す', exact: true }).click();
+  await expect(panel.getByText('鍵を消しますか？')).toBeVisible();
+  await panel.getByRole('button', { name: '鍵を消す', exact: true }).click();
   await expect(key).toHaveCount(0);
   await panel.getByRole('button', { name: '30分', exact: true }).click();
   await panel.getByRole('button', { name: '閉じる' }).click();
@@ -444,6 +458,50 @@ test('空の夕食に調理時間なしのレシピを登録し、材料と作�
   await closeRecipe(page);
   await expect(recipe).toBeInViewport();
   await expect.poll(scrollTop).toBe(before);
+});
+
+test('390×844で献立の削除位置を分け、取消は献立を保ち、確定は再読み込み後も既定時刻に戻す', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openWithoutItems(page);
+  const dinner = page.getByTestId('row-meal/夕食');
+  const edit = dinner.getByRole('button', { name: '夕食を編集' });
+  const panel = page.getByTestId('sheet-panel');
+  const removeName = '夕食の献立を消す';
+  const cancelName = '夕食の献立を消すのをやめる';
+  await edit.click();
+  await panel.getByRole('textbox', { name: '料理名（1行に1品）' }).fill('肉じゃが');
+  await panel.getByRole('textbox', { name: '時刻（HH:MM）' }).fill('20:15');
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(dinner.getByText('20:15')).toBeVisible();
+  await edit.click();
+  const remove = await openDeleteConfirmation(panel, removeName, cancelName);
+  await panel.getByRole('button', { name: cancelName }).click();
+  await expect(remove).toBeFocused();
+  await panel.getByRole('button', { name: '閉じる' }).click();
+  await expect(dinner.getByText('肉じゃが')).toBeVisible();
+  await edit.click();
+  await openDeleteConfirmation(panel, removeName, cancelName);
+  await remove.click();
+  await expect(dinner.getByText('肉じゃが')).toHaveCount(0);
+  await expect(dinner.getByText('18:30')).toBeVisible();
+  await page.reload();
+  await expect(dinner.getByText('18:30')).toBeVisible();
+  await expect(dinner.getByText('肉じゃが')).toHaveCount(0);
+  await edit.click();
+  await expect(remove).toHaveCount(0);
+});
+
+test('390×844で見本の一括削除と確認の消すが重ならない', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.getByTestId('sheet-panel');
+  await panel.getByRole('button', { name: '見本', exact: true }).click();
+  const confirm = await openDeleteConfirmation(panel, '見本を一括で消す', '見本を消すのをやめる');
+  await confirm.click();
+  await expect(panel.getByRole('button', { name: '見本を入れる' })).toBeVisible();
 });
 
 test('別の日の夕食を昼食に写し、保存後に料理名と材料を変えても元の夕食は保たれる', async ({ page }) => {
@@ -941,7 +999,8 @@ test('食事だけの日でも登録の入口を開き、その日だけの項�
   await expect(completion).not.toBeChecked();
   await expect(row.getByRole('button', { name: '試しの項目を変更のタイマーをスタート', exact: true })).toBeVisible();
   await row.getByRole('button', { name: '試しの項目を変更を編集' }).click();
-  await panel.getByRole('button', { name: '試しの項目を変更を消す', exact: true }).click();
+  const confirmDelete = await openDeleteConfirmation(panel, '試しの項目を変更を消す', '試しの項目を変更を消すのをやめる');
+  await confirmDelete.click();
   await expect(row).toHaveCount(0);
   await expect(page.getByRole('button', { name: '設定', exact: true })).toBeFocused();
   await expect(add).toBeVisible();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, PanResponder, Platform, ScrollView, Text, View, useWindowDimensions, type HostInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -6,9 +6,9 @@ import { Background } from './atmosphere';
 import { missingCalendarAssignments } from './calendarAssignments';
 import {
   addDayItem, changeBagEvent, changeRoutineForDay, completeOnboarding, editDayItem, insertSamples, newDayItemId, removeDayItem,
-  saveMeal, setBagSkipped, timelineEntryOptions, toggleCompletion, type CompletableRow,
+  removeMeal, saveMeal, setBagSkipped, timelineEntryOptions, toggleCompletion, type CompletableRow,
 } from './dayMutations';
-import { dateLabel, dateStripPage, dateStripRange, dayKey, formatTime, isInDateStrip, localDate, minuteOfDay, weekdays } from './dates';
+import { dateLabel, formatTime, isInDateStrip, localDate, minuteOfDay, weekdays } from './dates';
 import { Glass } from './glass';
 import { type CalendarEvent, type DayChange, type DayData, type DayItem, type Meal, type Minutes, type TimelineRow, type Timer, hasChange, mealKey, recordKey } from './model';
 import { accessibilityNames, Button, CheckMark, Completion, DaySelection, EditButton, Enter, Skeleton, Tap, useLessMotion, type TapRef } from './motion';
@@ -22,11 +22,12 @@ import { TimerControl } from './TimerControl';
 import { bagCount, buildTimeline, dayHasItems, routineRecord, type DayTimelineRow } from './timeline';
 import { changeTimerMode, needsTimerSwitchConfirmation, pauseTimer, resumeTimer, selectTimerLength, startTimer, stopTimer } from './timer';
 import { useDayData } from './useDayData';
+import { useDayNavigation } from './useDayNavigation';
 
 type RoutineRow = Extract<TimelineRow, { kind: 'routine' }>;
 type BagRow = Extract<TimelineRow, { kind: 'bag' }>;
 type TimerRow = Extract<CompletableRow, { kind: 'routine' | 'dayItem' }>;
-type OpenSheet = { kind: 'routine'; day: string; row: RoutineRow } | { kind: 'bag'; day: string; row: BagRow } |
+type OpenSheet = { kind: 'routine'; day: string; row: RoutineRow } | { kind: 'bag'; day: string; row: BagRow; candidates: CalendarEvent[] } |
   { kind: 'recipe' | 'meal'; meal: Meal } | { kind: 'settings'; initialSection?: 'routines' | 'calendars' } |
   { kind: 'dayItem'; day: string; item?: DayItem } |
   { kind: 'timer'; start: () => void };
@@ -36,10 +37,7 @@ function emptyTimeline() {
 }
 
 export default function DayScreen() {
-  const [today] = useState(() => dayKey(new Date()));
-  const [selection, setSelection] = useState<{ day: string; direction: -1 | 0 | 1 }>({ day: today, direction: 0 });
-  const { day: selected, direction } = selection;
-  const [week, setWeek] = useState(0);
+  const { today, selected, direction, range, slots, days, canGoBack, canGoForward, moveWeek, select } = useDayNavigation();
   const [presentation, setPresentation] = useState<{ sheet: OpenSheet; visible: boolean } | null>(null);
   const openSheet = presentation?.sheet ?? null;
   const opener = useRef<TapRef | null>(null);
@@ -52,15 +50,7 @@ export default function DayScreen() {
   const headingWidth = width - 2 * 16 - 2 * 44 - 50 - 3 * 4;
   const headingFontSize = Math.min(styles.dateHeading.fontSize, Math.max(16, Math.floor(headingWidth / 7.5)));
   const reduce = useLessMotion();
-  const range = useMemo(() => dateStripRange(today), [today]);
-  const { slots, days, canGoBack, canGoForward } = useMemo(() => dateStripPage(today, week, range), [today, week, range]);
   const selectedIndex = slots.indexOf(selected);
-  const moveWeek = useCallback((step: -1 | 1) => {
-    setWeek(previous => {
-      const page = dateStripPage(today, previous, range);
-      return (step < 0 ? page.canGoBack : page.canGoForward) ? previous + step : previous;
-    });
-  }, [today, range]);
   const swipe = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, state) => Math.abs(state.dx) > 18 && Math.abs(state.dx) > Math.abs(state.dy) * 1.5,
     onPanResponderRelease: (_, state) => {
@@ -74,6 +64,13 @@ export default function DayScreen() {
   const waiting = !data || !state.ready || (!selectedEvents && !error);
   const timeline = useMemo(() => data
     ? buildTimeline(selected, data, selectedEvents ?? []) : emptyTimeline(), [data, selected, selectedEvents]);
+  const bagSheetEvents = sheet?.kind === 'bag' ? schedule[sheet.day] : undefined;
+  const bagCandidates = useMemo(() => {
+    if (sheet?.kind !== 'bag' || !data) return [];
+    // 日付の帯から外れた日は読み直さないので、開いたときの候補を使う。
+    if (!bagSheetEvents) return sheet.candidates;
+    return sheet.day === selected ? timeline.candidates : buildTimeline(sheet.day, data, bagSheetEvents).candidates;
+  }, [sheet, data, bagSheetEvents, selected, timeline]);
   const entries = data && timelineEntryOptions(data);
   const rowNames = useMemo(() => accessibilityNames(timeline.rows.map(row =>
     row.kind === 'prep' ? `${row.meal.slot}の${row.title}` : row.title)), [timeline.rows]);
@@ -114,11 +111,11 @@ export default function DayScreen() {
     return ok;
   }
 
-  function selectDay(day: string) {
+  function selectDay(day: string, resetWeek = false) {
     if (!isInDateStrip(day, range)) return;
     close();
     setError('');
-    setSelection(previous => day === previous.day ? previous : { day, direction: day < previous.day ? -1 : 1 });
+    select(day, resetWeek);
   }
 
   function toggle(row: CompletableRow) {
@@ -263,7 +260,7 @@ export default function DayScreen() {
                   <View style={styles.dateActions}>
                     {!inlineArrows && weekArrow(-1)}
                     <Button label="今日" reduce={reduce} disabled={selected === today} disabledStyle={styles.todayDisabled}
-                      onPress={() => { setWeek(0); selectDay(today); }} />
+                      onPress={() => selectDay(today, true)} />
                     {!inlineArrows && weekArrow(1)}
                   </View>
                 </View>
@@ -382,7 +379,7 @@ export default function DayScreen() {
                                     <EditButton reduce={reduce} label={`${name}を編集`} onPress={editRow} />
                                   )}
                                   {row.kind === 'bag' && (
-                                    <EditButton reduce={reduce} label={`${name}を編集`} onPress={source => open({ kind: 'bag', day: selected, row }, source)} />
+                                    <EditButton reduce={reduce} label={`${name}を編集`} onPress={source => open({ kind: 'bag', day: selected, row, candidates: timeline.candidates }, source)} />
                                   )}
                                   {(row.kind === 'routine' || row.kind === 'dayItem' || row.kind === 'prep') && (
                                     <Tap reduce={reduce} label={`${name}の完了`}
@@ -490,13 +487,15 @@ export default function DayScreen() {
       {sheet?.kind === 'meal' && data && (
         <Sheet {...modalProps} title={sheet.meal.slot} close={close} reduce={reduce}>
           <EditMeal key={mealKey(sheet.meal.day, sheet.meal.slot)} meal={sheet.meal} meals={data.meals}
-            reduce={reduce} save={edit => saveForSheet(previous => saveMeal(previous, edit))} />
+            reduce={reduce} save={edit => saveForSheet(previous => saveMeal(previous, edit))}
+            remove={() => saveForSheet(previous => removeMeal(previous, sheet.meal.day, sheet.meal.slot))} />
         </Sheet>
       )}
       {sheet?.kind === 'bag' && data && (
         <Sheet {...modalProps} title="持ち物の確認" close={close} reduce={reduce}>
           <BagEditor key={sheet.day} day={sheet.day} today={today} assignments={data.assignments}
-            eventId={sheet.row.record.event.id} candidates={timeline.candidates} update={update} reduce={reduce}
+            eventId={sheet.row.record.event.id} candidates={bagCandidates}
+            update={update} reduce={reduce}
             closeAfterSave={close} skip={() => void skipBag(sheet.day, sheet.row, true)} />
         </Sheet>
       )}
