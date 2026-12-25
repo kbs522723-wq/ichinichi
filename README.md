@@ -48,4 +48,5 @@ npx expo-doctor
 ```
 
 `npm run e2e` は Web を `dist/` に書き出して、Chromium の試験を実行します。
+手元では、書き出しの入力も `dist/` も前回のままなら書き出しを省きます（CI では毎回書き出します）。必ず書き出すときは、先に `npm run export:web` を実行します。
 GitHub のリポジトリ設定で Pages の公開元を **GitHub Actions** にすると、`main` への push 時に検査を通過した静的ファイルが `/ichinichi/` に配置されます。

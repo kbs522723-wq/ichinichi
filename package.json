@@ -41,7 +41,7 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "export:web": "node scripts/export-web.js",
-    "e2e": "npm run export:web && playwright test",
+    "e2e": "node scripts/export-web.js --if-changed && playwright test",
     "doctor": "npx --yes expo-doctor"
   },
   "private": true,
